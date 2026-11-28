@@ -143,7 +143,10 @@ try {
   assert.equal(await page.locator('.ap-paths-btn').innerText(), 'Claude Code');
   assert.equal(await page.locator('.ap-pkg-card', { hasText: 'other' }).count(), 0, '只列所选端有的 Skill');
   assert.equal(await page.locator('.ap-matrix .ap-cells').count(), 0, '单端不显示状态格');
+  assert.doesNotMatch(await row('tidy-helper').innerText(), /插件 tidy/);
+  await row('tidy-helper').getByRole('button').click();
   assert.match(await row('tidy-helper').innerText(), /插件 tidy/);
+  await row('tidy-helper').getByRole('button').click();
   assert.equal(await page.getByRole('group', { name: '筛选' }).count(), 0);
   assert.equal(await page.getByText(/需处理|端一致|各端内容不同|各端配置不同/).count(), 0, '去掉分组与一致性说明');
   await page.screenshot({ path: 'artifacts/packages-desktop.png', fullPage: true });
@@ -248,7 +251,9 @@ try {
   await page.getByRole('tab', { name: /插件/ }).click();
   // 单端：行下方只写该端版本；DSH 原生没有插件机制
   await pickOnly('Antigravity');
-  assert.equal(await row('tidy').locator('.ap-row-meta').innerText(), '1.0.1');
+  assert.doesNotMatch(await row('tidy').innerText(), /1\.0\.1/);
+  await row('tidy').getByRole('button').click();
+  assert.equal(await row('tidy').locator('.ap-row-detail').innerText(), '1.0.1');
   await pickOnly('DSH 原生');
   await page.getByText('DSH 原生 没有插件机制。').waitFor();
   await pickAll();

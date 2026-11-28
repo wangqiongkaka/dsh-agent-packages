@@ -1,17 +1,10 @@
-import { MatrixCells, MatrixGroup, RowMeta, RowToggle, harnessLabel } from './client-ui.jsx';
+import { MatrixCells, MatrixGroup, RowToggle, harnessLabel } from './client-ui.jsx';
 
 function entryLabel(entry) {
   if (!entry) return '没有';
-  if (entry.broken) return '失效软链';
+  if (entry.broken) return `失效软链 · ${entry.path}`;
   if (entry.plugin) return `插件 ${entry.plugin} · ${entry.path}`;
   return entry.isSymlink ? `软链 → ${entry.real}` : `实体目录 ${entry.path}`;
-}
-
-// 行下方只放路径（插件来的加「插件 X」）；取第一个所选端的条目
-function entryMeta(entry) {
-  if (entry.broken) return `${entry.path}（软链目标已不存在）`;
-  const path = entry.isSymlink ? entry.real : entry.path;
-  return entry.plugin ? `插件 ${entry.plugin} · ${path}` : path;
 }
 
 export function SkillsView({ ctx }) {
@@ -21,20 +14,16 @@ export function SkillsView({ ctx }) {
   const rows = state.skills.rows.filter(row => picked.some(h => row.harnesses[h]) && (!needle || row.name.toLowerCase().includes(needle)));
 
   const renderRow = row => {
-    const open = multi && Boolean(expanded[`skill:${row.name}`]);
+    const open = Boolean(expanded[`skill:${row.name}`]);
     const detailId = `ap-skill-${row.name}`;
-    const first = row.harnesses[picked.find(h => row.harnesses[h])];
     const broken = picked.some(h => row.harnesses[h]?.broken);
     return (
       <article key={row.name} className="ap-matrix-row ap-pkg-card">
         <div className="ap-row-main">
           <div className="ap-pkg-title-row">
-            {multi
-              ? <RowToggle open={open} title={row.name} controls={detailId} mono onClick={() => toggleExpanded(`skill:${row.name}`)} />
-              : <span className="ap-pkg-title ap-mono" title={row.name}>{row.name}</span>}
+            <RowToggle open={open} title={row.name} controls={detailId} mono onClick={() => toggleExpanded(`skill:${row.name}`)} />
             {broken && <span className="ap-badge ap-badge-warn">失效软链</span>}
           </div>
-          <RowMeta indent={multi}>{entryMeta(first)}</RowMeta>
         </div>
         {multi ? (
           <MatrixCells

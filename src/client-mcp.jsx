@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { isPlainObject } from './shared.mjs';
 import { renderMcpForHarness } from './mcp-render.mjs';
-import { HARNESS_IDS, IconButton, MatrixGroup, RowMeta, RowToggle, ToggleCells, harnessLabel } from './client-ui.jsx';
+import { HARNESS_IDS, IconButton, MatrixGroup, RowToggle, ToggleCells, harnessLabel } from './client-ui.jsx';
 
 const TRANSPORT_OPTIONS = [
   { value: 'stdio', label: 'Stdio（本地命令）' },
@@ -304,7 +304,6 @@ export function McpView({ ctx, form, setForm }) {
       return <McpForm key={`edit:${row.key}`} ctx={ctx} initial={form.initial} editing onClose={() => setForm(null)} />;
     }
     const open = Boolean(expanded[`mcp:${row.key}`]);
-    const first = row.harnesses[picked.find(h => row.harnesses[h])]?.spec;
     const only = picked[0];
     return (
       <article key={row.key} className="ap-matrix-row ap-pkg-card">
@@ -312,7 +311,6 @@ export function McpView({ ctx, form, setForm }) {
           <div className="ap-pkg-title-row">
             <RowToggle open={open} title={row.key} controls={`ap-mcp-${row.key}`} mono onClick={() => toggleExpanded(`mcp:${row.key}`)} />
           </div>
-          <RowMeta indent>{`${first?.transport === 'http' ? 'HTTP' : 'Stdio'} · ${specSummary(first)}`}</RowMeta>
         </div>
         {multi ? (
           <ToggleCells

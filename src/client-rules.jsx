@@ -158,7 +158,7 @@ export function RulesView({ ctx, drafts, setDrafts }) {
                   <RowToggle open={open} title={snippet.title} onClick={() => toggleExpanded(`rule:${snippet.id}`)} />
                   {drafts[snippet.id] && <span className="ap-badge ap-badge-warn">未保存</span>}
                 </div>
-                <RowMeta indent>{`${lines} 行 · ${snippet.harnesses.length ? `写入 ${snippet.harnesses.map(h => HARNESS_SHORT[h]).join('、')}` : '未写入任何端'}`}</RowMeta>
+                {open && <RowMeta indent>{`${lines} 行 · ${snippet.harnesses.length ? `写入 ${snippet.harnesses.map(h => HARNESS_SHORT[h]).join('、')}` : '未写入任何端'}`}</RowMeta>}
               </div>
               <ToggleCells
                 ariaLabel={`${snippet.title} 写入的端`}
@@ -226,12 +226,13 @@ export function RulesView({ ctx, drafts, setDrafts }) {
         )}
         {adoptable.map(h => {
           const failure = adoptError?.harness === h ? adoptError : null;
+          const key = `rule-file:${h}`;
+          const open = Boolean(expanded[key]);
           const fixByRefresh = failure && refreshFixes(failure.message);
           return (
             <div key={`rule-file:${h}`} className="ap-matrix-row ap-unmanaged-row">
               <div className="ap-row-main">
-                <span className="ap-pkg-title">{files[h].label} · {files[h].fileName}</span>
-                <RowMeta>{`${files[h].status === 'modified' ? '与片段拼接结果不一致' : '没有对应片段'} · ${files[h].targetFile}`}</RowMeta>
+                <RowToggle open={open} controls={key} title={`${files[h].label} · ${files[h].fileName}`} onClick={() => toggleExpanded(key)} />
               </div>
               <MatrixCells
                 ariaLabel={`${files[h].label} 指令文件`}
@@ -242,6 +243,7 @@ export function RulesView({ ctx, drafts, setDrafts }) {
                   {pendingKey === `adopt:rules:${h}` ? '纳管中…' : '纳管'}
                 </Button>
               </div>
+              {open && <div id={key} className="ap-row-detail">{files[h].status === 'modified' ? '与片段拼接结果不一致' : '没有对应片段'} · {files[h].targetFile}</div>}
               {confirmFor(`rule-adopt:${h}`)}
               {failure && (
                 <div className="ap-row-error" role="alert">

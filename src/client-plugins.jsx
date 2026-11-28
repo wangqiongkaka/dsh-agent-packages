@@ -1,4 +1,4 @@
-import { MatrixCells, MatrixGroup, RowMeta, harnessLabel } from './client-ui.jsx';
+import { MatrixCells, MatrixGroup, RowToggle, harnessLabel } from './client-ui.jsx';
 
 // 插件由各端原生命令手工安装（各家插件框架不一致，难以做到所有端都兼容），这里只读取各端记录展示
 function versionText(row, picked) {
@@ -30,18 +30,22 @@ export function PluginsView({ ctx }) {
     return <div className="ap-empty"><p>{picked.map(harnessLabel).join('、')} 没有插件机制。</p></div>;
   }
 
-  const renderPlugin = row => (
-    <article key={row.id} className="ap-matrix-row ap-pkg-card">
-      <div className="ap-row-main">
-        <div className="ap-pkg-title-row">
-          <span className="ap-pkg-title" title={row.id}>{row.name}</span>
-          {row.marketplace && <span className="ap-row-suffix ap-mono" title="所属市场">@{row.marketplace}</span>}
+  const renderPlugin = row => {
+    const key = `plugin:${row.id}`;
+    const open = Boolean(expanded[key]);
+    return (
+      <article key={row.id} className="ap-matrix-row ap-pkg-card">
+        <div className="ap-row-main">
+          <div className="ap-pkg-title-row">
+            <RowToggle open={open} controls={key} title={row.name} onClick={() => toggleExpanded(key)} />
+            {row.marketplace && <span className="ap-row-suffix ap-mono" title="所属市场">@{row.marketplace}</span>}
+          </div>
         </div>
-        <RowMeta>{versionText(row, picked)}</RowMeta>
-      </div>
-      {multi ? <MatrixCells ariaLabel={`${row.name} 各端安装情况`} cells={pluginCells(row, picked, supported)} /> : <span />}
-    </article>
-  );
+        {multi ? <MatrixCells ariaLabel={`${row.name} 各端安装情况`} cells={pluginCells(row, picked, supported)} /> : <span />}
+        {open && <div id={key} className="ap-row-detail">{versionText(row, picked) || '已安装，未记录版本'}</div>}
+      </article>
+    );
+  };
 
   return (
     <div className="ap-list ap-matrix">
