@@ -92,9 +92,9 @@ export class PackageManagerService {
         id,
         label: label(id),
         skillsDir: paths[id].skillsDir,
-        mcpFile: paths[id].mcpFile ?? paths[id].mcpReadFiles?.join(' + ') ?? null,
-        // 只读：能看到 MCP，但页面不写入（DSH 原生的两层 cordis.patch.yml）
-        mcpReadOnly: !paths[id].mcpFile && Boolean(paths[id].mcpReadFiles?.length),
+        // DSH 原生读两层 cordis.patch.yml，新增只写 profile 那一层（mcpWriteFile）
+        mcpFile: paths[id].mcpReadFiles?.join(' + ') ?? paths[id].mcpFile ?? null,
+        mcpWriteFile: paths[id].mcpFile ?? null,
         instructionsFile: paths[id].instructionsFile,
         supportsMcp: mcpHarnesses(paths).includes(id),
         supportsPlugins: PLUGIN_HARNESSES.includes(id),

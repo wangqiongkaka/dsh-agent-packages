@@ -50,6 +50,27 @@ export function renderMcpConfigForHarness(harnessId, mcpSpec, vars = {}) {
       };
     }
 
+    if (harnessId === 'dsh') {
+      // DSH 补丁里引用宿主机变量写成 !!js 表达式；加载时会执行，变量名必须是合法标识符。
+      // 变量缺失时取空串：dsh-mcp-client 的 env 只收字符串，undefined 会让整条配置校验失败
+      const dshEnv = {};
+      for (const name of envRefs) {
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`环境变量名不合法：${name}`);
+        dshEnv[name] = `!!js process.env.${name} ?? ''`;
+      }
+      Object.assign(dshEnv, env);
+      return {
+        warnings,
+        config: {
+          transport: 'stdio',
+          command,
+          args,
+          ...(Object.keys(dshEnv).length ? { env: dshEnv } : {}),
+          ...override,
+        },
+      };
+    }
+
     const mergedEnv = {};
     for (const name of envRefs) mergedEnv[name] = `\${${name}}`;
     Object.assign(mergedEnv, env);
@@ -97,6 +118,17 @@ export function renderMcpConfigForHarness(harnessId, mcpSpec, vars = {}) {
       warnings,
       config: {
         type: 'http',
+        url,
+        ...(Object.keys(headers).length ? { headers } : {}),
+        ...override,
+      },
+    };
+  }
+  if (harnessId === 'dsh') {
+    return {
+      warnings,
+      config: {
+        transport: 'streamable-http',
         url,
         ...(Object.keys(headers).length ? { headers } : {}),
         ...override,

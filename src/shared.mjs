@@ -36,11 +36,14 @@ export const HARNESS_META = {
     id: 'dsh',
     label: 'DSH 原生',
     supportsSkills: true,
-    supportsMcp: false,
-    mcpFormat: 'none',
+    supportsMcp: true,
+    mcpFormat: 'yaml-dsh',
     instructionsFileName: 'AGENTS.md',
   },
 };
+
+// DSH 的 dsh-mcp-client 对 serverName 的限制，比其他端的 MCP key 更严
+export const DSH_MCP_KEY_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 export function normalizeLineEndings(raw) {
   return String(raw ?? '').replace(/\r\n?/g, '\n');

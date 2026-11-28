@@ -77,9 +77,9 @@ try {
   await mkdir(join(agyDir, 'plugins', 'tidy'), { recursive: true });
   await writeFile(join(agyDir, 'plugins', 'tidy', 'plugin.json'), '{"name":"tidy","version":"1.0.1"}');
 
-  // —— DSH 原生的 MCP：cordis.patch.yml 里一条 dsh-mcp-client 配置（只读）
+  // —— DSH 原生的 MCP：cordis.patch.yml 里一条 dsh-mcp-client 配置
   await mkdir(join(dshHome, 'profiles', 'desktop'), { recursive: true });
-  await writeFile(join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml'), "- insert:\n    - id: mcp-codegraph\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: codegraph\n        transport: stdio\n        command: codegraph\n        args: [serve, --mcp]\n");
+  await writeFile(join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml'), "- insert:\n    - id: mcp-codegraph\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: codegraph\n        transport: stdio\n        command: codegraph\n        args: [serve, --mcp]\n    - id: mcp-web\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: web\n        transport: streamable-http\n        url: http://localhost:3000/mcp\n        headers:\n          Authorization: Bearer abc\n");
 
   // —— Hooks：Claude 用户配置一条；Antigravity 按来源名分组一条
   await writeFile(join(claudeDir, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Skill', hooks: [{ type: 'command', command: 'echo skill-used', timeout: 5 }] }] } }));
@@ -179,14 +179,14 @@ try {
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.setViewportSize({ width: 1360, height: 1000 });
 
-  // 2. MCP：添加 / 编辑写入所选端、跨格式翻译、格子只能移除、DSH 不可用
+  // 2. MCP：添加 / 编辑写入所选端、跨格式翻译、格子只能移除；DSH 原生写 cordis.patch.yml
   await page.getByRole('tab', { name: /MCP/ }).click();
   assert.equal(await page.locator('.ap-logs').count(), 0, '执行记录不跨视图');
   const pw = row('playwright');
-  assert.equal(await sw(pw, 'DSH 原生').isDisabled(), true);
   // 没有该 MCP 的端不能点亮同步，提示改用「编辑」
   assert.equal(await sw(pw, 'Codex').count(), 0, '没有该 MCP 的端不是开关');
   assert.equal(await pw.getByRole('img', { name: 'Codex：没有，要写入该端请用「编辑」' }).count(), 1);
+  assert.equal(await pw.getByRole('img', { name: 'DSH 原生：没有，要写入该端请用「编辑」' }).count(), 1);
   // 添加到 Codex：key 已在 Claude Code 存在时不能勾选写入（不覆盖、不同步），取消后只新增到 Codex
   const check = (label, on = true) => page.locator('.ap-editor .ap-check-item', { hasText: label }).locator('input').setChecked(on);
   const addBtn = () => page.locator('.ap-editor').getByRole('button', { name: /^添加到/ });
@@ -199,8 +199,9 @@ try {
   assert.equal(await addBtn().isDisabled(), true, 'key 已存在的端被勾选时不能保存');
   await check('Claude Code', false);
   await check('Antigravity', false);
+  await check('DSH 原生', false);
   await addBtn().click();
-  await notice(/已把「playwright」写入 Codex/);
+  await notice(/已把「playwright」写入 Codex$/);
   // 成功提示 3 秒后自动消失
   await page.locator('.ap-banner-notice').waitFor({ state: 'detached', timeout: 5000 });
   const codexPw = (await readCodexMcpServers(join(codexDir, 'config.toml'))).playwright;
@@ -213,6 +214,7 @@ try {
   await page.locator('#ap-mcp-url').fill('https://example.com/mcp');
   await check('Codex', false);
   await check('Claude Code', false);
+  await check('DSH 原生', false);
   assert.match(await page.locator('.ap-form-side').innerText(), /"url": "https:\/\/example.com\/mcp"/);
   await page.screenshot({ path: 'artifacts/packages-mcp-form.png', fullPage: true });
   await addBtn().click();
@@ -265,8 +267,9 @@ try {
   await page.locator('#ap-mcp-env-val-0').fill('antigravity');
   await check('Codex', false);
   await check('Claude Code', false);
+  await check('DSH 原生', false);
   await addBtn().click();
-  await notice(/已把「hindsight」写入 Antigravity/);
+  await notice(/已把「hindsight」写入 Antigravity$/);
   assert.equal((await readCodexMcpServers(join(codexDir, 'config.toml'))).hindsight.env.HINDSIGHT_MCP_HARNESS, 'codex');
   assert.equal(JSON.parse(await readFile(join(homeDir, '.claude.json'), 'utf8')).mcpServers.hindsight.env.HINDSIGHT_MCP_HARNESS, 'claude-code');
   assert.equal((await readJsonMcpServers(join(agyDir, 'mcp_config.json'))).hindsight.env.HINDSIGHT_MCP_HARNESS, 'antigravity');
@@ -276,6 +279,7 @@ try {
   await page.locator('#ap-mcp-command').fill('node');
   await page.locator('#ap-mcp-env-key-0').fill('MODE');
   await check('Claude Code', false);
+  await check('DSH 原生', false);
   await page.locator('.ap-editor').getByRole('button', { name: '按端不同' }).click();
   const modeVal = h => page.getByRole('textbox', { name: `MODE 在 ${h} 的值` });
   await modeVal('Codex').fill('fast');
@@ -285,21 +289,61 @@ try {
   await page.screenshot({ path: 'artifacts/packages-mcp-env-split-panel.png', fullPage: true });
   await page.setViewportSize({ width: 1360, height: 1000 });
   await addBtn().click();
-  await notice(/已把「multi-env」写入 Codex、Antigravity/);
+  await notice(/已把「multi-env」写入 Codex、Antigravity$/);
   assert.equal((await readCodexMcpServers(join(codexDir, 'config.toml')))['multi-env'].env.MODE, 'fast');
   assert.equal((await readJsonMcpServers(join(agyDir, 'mcp_config.json')))['multi-env'].env.MODE, 'safe');
   await page.screenshot({ path: 'artifacts/packages-mcp.png', fullPage: true });
-  // DSH 原生只读：格子显示已有但不可点；只看 DSH 时没有编辑与移除，只能「添加到其他端」
+  // DSH 原生：格子可点移除；添加写入 profile 的 cordis.patch.yml，预览按补丁 YAML 显示；key 按 DSH 规则校验
+  const dshPatch = join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml');
   const dshCell = sw(row('codegraph'), 'DSH 原生');
-  assert.equal(await dshCell.isDisabled(), true);
-  assert.match(await dshCell.getAttribute('aria-label'), /暂只支持查看/);
+  assert.equal(await dshCell.isDisabled(), false);
   assert.equal(await dshCell.getAttribute('aria-checked'), 'true');
+  await page.getByRole('button', { name: '添加 MCP' }).click();
+  await page.locator('#ap-mcp-key').fill('a.b');
+  await page.locator('#ap-mcp-command').fill('npx');
+  await page.locator('.ap-editor [role="alert"]').getByText(/DSH 原生的 key 只能包含字母、数字、下划线和短横线/).waitFor();
+  assert.match(await page.locator('.ap-editor .ap-check-item', { hasText: 'DSH 原生' }).innerText(), /key 只能含字母、数字、_ 和 -/);
+  assert.equal(await addBtn().isDisabled(), true, 'key 不符合 DSH 规则且勾选了 DSH 时不能保存');
+  await page.locator('#ap-mcp-key').fill('brave');
+  await page.locator('#ap-mcp-args').fill('-y brave-mcp');
+  await page.locator('#ap-mcp-env-key-0').fill('BRAVE_KEY');
+  await check('Codex', false);
+  await check('Claude Code', false);
+  await check('Antigravity', false);
+  const side = await page.locator('.ap-form-side').innerText();
+  assert.match(side, new RegExp(`DSH 原生 · ${dshPatch.replaceAll('/', '\\/')}`), '新增预览写明 profile 补丁');
+  assert.match(side, /config:\n {2}serverName: "brave"\n {2}transport: "stdio"/);
+  assert.match(side, /BRAVE_KEY: !!js process\.env\.BRAVE_KEY \?\? ''/);
+  await page.screenshot({ path: 'artifacts/packages-mcp-dsh-form.png', fullPage: true });
+  await addBtn().click();
+  await notice(/已把「brave」写入 DSH 原生$/);
+  let dshText = await readFile(dshPatch, 'utf8');
+  assert.match(dshText, /- id: mcp-brave\n {6}name: "@deepseek-ai\/dsh-mcp-client"\n {6}config:\n {8}serverName: brave\n {8}transport: stdio\n {8}command: npx\n/);
+  assert.match(dshText, /BRAVE_KEY: !!js process\.env\.BRAVE_KEY \?\? ''\n/);
+  // 只看 DSH：行末有「编辑」「移除」；编辑只改这个条目
   await pickOnly('DSH 原生');
   await row('codegraph').waitFor();
-  assert.equal(await page.getByRole('button', { name: '编辑 codegraph' }).count(), 0);
-  assert.equal(await page.getByRole('button', { name: /移除 codegraph/ }).count(), 0);
-  assert.equal(await page.getByRole('button', { name: '把 codegraph 添加到其他端' }).count(), 1);
+  await page.getByRole('button', { name: '编辑 codegraph' }).click();
+  await page.locator('#ap-mcp-args').fill('serve --mcp --verbose');
+  await page.screenshot({ path: 'artifacts/packages-mcp-dsh-edit.png', fullPage: true });
+  await page.locator('.ap-editor').getByRole('button', { name: '保存到 DSH 原生' }).click();
+  await notice(/已把「codegraph」写入 DSH 原生$/);
+  dshText = await readFile(dshPatch, 'utf8');
+  assert.match(dshText, /serverName: codegraph\n {8}transport: stdio\n {8}command: codegraph\n {8}args:\n {10}- serve\n {10}- --mcp\n {10}- --verbose\n/);
+  assert.match(dshText, /- id: mcp-brave/, '编辑不动其他条目');
+  // 编辑 HTTP 条目：表单不显示 headers，但保存后原样保留
+  await page.getByRole('button', { name: '编辑 web' }).click();
+  await page.locator('#ap-mcp-url').fill('http://localhost:4000/mcp');
+  await page.locator('.ap-editor').getByRole('button', { name: '保存到 DSH 原生' }).click();
+  await notice(/已把「web」写入 DSH 原生$/);
+  assert.match(await readFile(dshPatch, 'utf8'), /url: http:\/\/localhost:4000\/mcp\n {8}headers:\n {10}Authorization: Bearer abc\n/, '编辑不丢 headers');
+  // 移除需确认，提示会删两层里的同名条目
+  await page.getByRole('button', { name: '从 DSH 原生 移除 brave' }).click();
+  await row('brave').locator('.ap-confirm p').getByText(/全局与 profile 两层里的同名条目都会删除/).waitFor();
   await page.screenshot({ path: 'artifacts/packages-mcp-dsh.png', fullPage: true });
+  await row('brave').locator('.ap-confirm').getByRole('button', { name: '确认移除' }).click();
+  await page.locator('.ap-pkg-card', { hasText: 'brave' }).waitFor({ state: 'detached' });
+  assert.doesNotMatch(await readFile(dshPatch, 'utf8'), /brave/);
   await pickAll();
   // 只看 Claude Code：没有状态格，行末「编辑」「移除」；移除前确认
   await pickOnly('Claude Code');

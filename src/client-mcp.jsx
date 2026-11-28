@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
-import { isPlainObject } from './shared.mjs';
+import { DSH_MCP_KEY_RE, isPlainObject } from './shared.mjs';
 import { renderMcpForHarness } from './mcp-render.mjs';
 import { HARNESS_IDS, IconButton, MatrixGroup, RowToggle, ToggleCells, harnessLabel } from './client-ui.jsx';
 
@@ -26,6 +26,8 @@ function draftFromSpec(key, spec, harnesses, { baseHarness = '', row = null } = 
     command: spec?.command || '',
     argsText: (spec?.args ?? []).join(' '),
     url: spec?.url || '',
+    // 表单不编辑 headers，原样带回，避免编辑 / 添加到其他端时丢掉鉴权头
+    headers: spec?.headers ?? {},
     envRows: envRows.length ? envRows : [{ key: '', value: '' }],
     harnesses,
     baseHarness,
@@ -44,12 +46,24 @@ function specFromDraft(draft, harnessId) {
     if (value === '') envRefs.push(k);
     else env[k] = value;
   }
-  return { transport: draft.transport, command: draft.command, args: draft.argsText.split(/\s+/).filter(Boolean), url: draft.url, env, envRefs };
+  return { transport: draft.transport, command: draft.command, args: draft.argsText.split(/\s+/).filter(Boolean), url: draft.url, env, envRefs, headers: draft.headers };
 }
 
-// 「将写入」预览：与服务端同一份渲染函数；Codex 以 TOML 示意，其余端为 JSON
+// 「将写入」预览：与服务端同一份渲染函数；Codex 以 TOML 示意，DSH 原生以补丁条目的 config 示意，其余端为 JSON
 const tomlKey = key => (/^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key));
+// YAML 值用 JSON 字符串写法（也是合法 YAML），!!js 表达式原样输出
+const yamlValue = value => (typeof value === 'string' && value.startsWith('!!js ') ? value : JSON.stringify(value));
+function dshPreview(key, config) {
+  const lines = ['config:', `  serverName: ${yamlValue(key)}`];
+  for (const [field, value] of Object.entries(config)) {
+    if (Array.isArray(value) && value.length) lines.push(`  ${field}:`, ...value.map(item => `    - ${yamlValue(item)}`));
+    else if (isPlainObject(value)) lines.push(`  ${field}:`, ...Object.entries(value).map(([k, v]) => `    ${tomlKey(k)}: ${yamlValue(v)}`));
+    else lines.push(`  ${field}: ${Array.isArray(value) ? '[]' : yamlValue(value)}`);
+  }
+  return lines.join('\n');
+}
 function previewText(harnessId, key, config) {
+  if (harnessId === 'dsh') return dshPreview(key, config);
   if (harnessId !== 'codex') return `"${key}": ${JSON.stringify(config, null, 2)}`;
   const table = `mcp_servers.${tomlKey(key)}`;
   const lines = [`[${table}]`];
@@ -78,19 +92,21 @@ function McpForm({ ctx, initial, editing, onClose }) {
   // 编辑只改一个端；添加时 key 已在所选端存在就不能保存（不覆盖、不同步）
   const existing = state.mcp.rows.find(row => row.key === draft.key.trim());
   const taken = editing ? [] : draft.harnesses.filter(h => existing?.harnesses[h]);
+  // DSH 的 serverName 规则更严，勾选了 DSH 时按它校验
+  const dshKeyBad = !editing && Boolean(draft.key.trim()) && !DSH_MCP_KEY_RE.test(draft.key.trim());
   const present = editing ? state.harnesses.filter(h => h.supportsMcp && draft.row.harnesses[h.id]).map(h => h.id) : [];
   const switchTarget = h => setDraft(draftFromSpec(draft.key, draft.row.harnesses[h].spec, [h], { baseHarness: h, row: draft.row }));
   const save = () => run(editing
     ? { type: 'mcp.save', mode: 'edit', key: draft.key.trim(), harnesses: draft.harnesses, spec }
     : { type: 'mcp.save', mode: 'add', key: draft.key.trim(), harnesses: draft.harnesses, spec, specs }, 'mcp.save', onClose);
-  const canSave = draft.key.trim() && draft.harnesses.length && !taken.length && (draft.transport === 'http' ? draft.url.trim() : draft.command.trim());
+  const canSave = draft.key.trim() && draft.harnesses.length && !taken.length && !(dshKeyBad && draft.harnesses.includes('dsh')) && (draft.transport === 'http' ? draft.url.trim() : draft.command.trim());
   const key = draft.key.trim() || '<key>';
   const previews = draft.harnesses.map(h => {
     const meta = state.harnesses.find(item => item.id === h);
     try {
-      return { h, file: meta.mcpFile, text: previewText(h, key, renderMcpForHarness(h, specs[h], draft.row?.harnesses[h]?.extras)) };
+      return { h, file: !editing ? meta.mcpWriteFile : h === 'dsh' ? '条目所在的补丁文件' : meta.mcpFile, text: previewText(h, key, renderMcpForHarness(h, specs[h], draft.row?.harnesses[h]?.extras)) };
     } catch (cause) {
-      return { h, file: meta.mcpFile, error: draft.transport === 'http' ? '填写地址后显示' : '填写命令后显示' };
+      return { h, file: !editing ? meta.mcpWriteFile : h === 'dsh' ? '条目所在的补丁文件' : meta.mcpFile, error: draft.transport === 'http' ? '填写地址后显示' : '填写命令后显示' };
     }
   });
   return (
@@ -210,7 +226,7 @@ function McpForm({ ctx, initial, editing, onClose }) {
                     />
                     <span>
                       <b>{h.label}</b>
-                      <small>{!h.supportsMcp ? (h.mcpReadOnly ? 'DSH 原生暂只支持查看' : '没有可写入的 MCP 配置文件') : existing?.harnesses[h.id] ? '已有该 key，请用编辑修改' : '将新增'}</small>
+                      <small>{!h.supportsMcp ? '没有可写入的 MCP 配置文件' : existing?.harnesses[h.id] ? '已有该 key，请用编辑修改' : h.id === 'dsh' && dshKeyBad ? 'key 只能含字母、数字、_ 和 -，最长 32 位' : '将新增'}</small>
                     </span>
                   </label>
                 );
@@ -221,6 +237,7 @@ function McpForm({ ctx, initial, editing, onClose }) {
         <aside className="ap-form-side" aria-label="将写入的配置">
           <h4>将写入</h4>
           <p className="ap-help">{editing ? '只改动这一端的这个 key，原有的其他字段（如 alwaysLoad）原样保留。' : '只新增这个 key，其他条目不动；没勾选的端不改动。'}</p>
+          {dshKeyBad && draft.harnesses.includes('dsh') && <p className="ap-field-error" role="alert">DSH 原生的 key 只能包含字母、数字、下划线和短横线，最长 32 位；请改 key，或取消勾选 DSH 原生。</p>}
           {taken.length > 0 && <p className="ap-field-error" role="alert">「{draft.key.trim()}」在 {taken.map(harnessLabel).join('、')} 已存在，请取消勾选，或在列表里用「编辑」修改。</p>}
           {previews.length ? previews.map(item => (
             <div key={item.h} className="ap-preview-item">
@@ -283,13 +300,14 @@ export function McpView({ ctx, form, setForm }) {
   const multi = picked.length > 1;
   const rows = state.mcp.rows.filter(row => picked.some(h => row.harnesses[h]) && (!needle || row.key.toLowerCase().includes(needle)));
   const writableSet = new Set(state.harnesses.filter(h => h.supportsMcp).map(h => h.id));
-  const readOnlyReason = h => (state.harnesses.find(item => item.id === h)?.mcpReadOnly ? `${harnessLabel(h)} 暂只支持查看` : `${harnessLabel(h)} 没有可写入的 MCP 配置文件`);
   const errors = Object.entries(state.mcp.errors ?? {}).filter(([h]) => picked.includes(h));
 
   // 移除：从某端配置删掉这个 key；页面不做跨端同步，写入其他端用「编辑」
   const remove = (row, harness) => {
     const exec = () => run({ type: 'mcp.remove', key: row.key, harness }, `mcp:${row.key}:${harness}`);
-    ask(`mcp:${row.key}`, `将从 ${harnessLabel(harness)} 的 MCP 配置移除「${row.key}」，其他条目不受影响。`, '确认移除', exec);
+    ask(`mcp:${row.key}`, harness === 'dsh'
+      ? `将从 DSH 原生的补丁文件移除「${row.key}」（全局与 profile 两层里的同名条目都会删除），其他配置不受影响。`
+      : `将从 ${harnessLabel(harness)} 的 MCP 配置移除「${row.key}」，其他条目不受影响。`, '确认移除', exec);
   };
 
   const openEdit = row => {
@@ -331,14 +349,14 @@ export function McpView({ ctx, form, setForm }) {
               label: `${harnessLabel(h)}：${row.harnesses[h] ? specSummary(row.harnesses[h].spec) : writableSet.has(h) ? '没有，要写入该端请用「编辑」' : '没有'}`,
               hint: '点击移除',
               inert: writableSet.has(h) && !row.harnesses[h],
-              disabledReason: writableSet.has(h) ? '' : readOnlyReason(h),
+              disabledReason: writableSet.has(h) ? '' : `${harnessLabel(h)} 没有可写入的 MCP 配置文件`,
               busy: pendingKey === `mcp:${row.key}:${h}`,
               onToggle: () => remove(row, h),
             }))}
           />
         ) : <span />}
         <div className="ap-pkg-actions">
-          {/* 只读端（DSH 原生）没有编辑与移除，留同宽空位保持图标列对齐 */}
+          {/* 没有可写配置文件的端不能编辑与移除，留同宽空位保持图标列对齐 */}
           {editable
             ? <IconButton icon="edit" label={`编辑 ${row.key}`} disabled={busy} onClick={() => openEdit(row)} />
             : <span className="ap-icon-slot" aria-hidden="true" />}

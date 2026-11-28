@@ -62,7 +62,6 @@ test('MCP：添加按所选端跨格式写入，已存在则拒绝；编辑只�
 
   let state = await service.state();
   assert.deepEqual(state.mcp.rows.map(r => r.key), ['Chrome-DevTools']);
-  assert.equal(state.harnesses.find(h => h.id === 'dsh').supportsMcp, false);
 
   // 不再提供点格子同步
   await assert.rejects(() => service.action({ type: 'mcp.toggle', key: 'Chrome-DevTools', harness: 'codex', on: true }), /不支持的操作类型/);
@@ -101,10 +100,10 @@ test('MCP：添加按所选端跨格式写入，已存在则拒绝；编辑只�
   assert.deepEqual(claude.mcpServers['Chrome-DevTools'].args, ['chrome-devtools-mcp', '--headless']);
   assert.equal((await service.state()).mcp.rows[0].consistent, false, 'args 不同后标为不一致');
 
-  // 手工新增只写所选端；DSH 原生不可写
+  // 手工新增只写所选端
   await service.action({ type: 'mcp.save', key: 'local-api', harnesses: ['antigravity'], spec: { transport: 'http', url: 'https://example.com/mcp' } });
   assert.equal((await readJsonMcpServers(join(homeDir, '.gemini', 'config', 'mcp_config.json')))['local-api'].url, 'https://example.com/mcp');
-  await assert.rejects(() => service.action({ type: 'mcp.save', key: 'x', harnesses: ['dsh'], spec: { command: 'x' } }), /至少选择一个可写入 MCP 的端/);
+  await assert.rejects(() => service.action({ type: 'mcp.save', key: 'x', harnesses: [], spec: { command: 'x' } }), /至少选择一个可写入 MCP 的端/);
   await assert.rejects(() => service.action({ type: 'mcp.save', key: 'bad key', harnesses: ['codex'], spec: { command: 'x' } }), /MCP key/);
 
   // 按端不同的变量：同一 key 在各端写入各自的值；只是变量值不同仍算一致
@@ -125,25 +124,27 @@ test('MCP：添加按所选端跨格式写入，已存在则拒绝；编辑只�
   assert.equal(off.ok, true);
   assert.equal((await readCodexMcpServers(codexFile))['Chrome-DevTools'], undefined);
   assert.equal((await readCodexMcpServers(codexFile)).hindsight.command, 'node');
+  // 该端没有这个 key：不报错也不写文件
   const dsh = await service.action({ type: 'mcp.remove', key: 'Chrome-DevTools', harness: 'dsh' });
-  assert.equal(dsh.ok, false);
-  assert.match(dsh.message, /没有可写入的 MCP 配置文件/);
+  assert.match(JSON.stringify(dsh), /无需操作/);
 });
 
-test('MCP：DSH 原生从全局与 profile 两层 cordis.patch.yml 只读列出 dsh-mcp-client 配置；不可编辑与移除；文件损坏时报读取错误', async t => {
+test('MCP：DSH 原生读两层 cordis.patch.yml；新增写 profile 补丁，编辑改条目所在文件，移除清掉两层；局部修改保留注释与其他配置', async t => {
   const { dshHome, service } = await setup(t, 'ap-dsh-mcp-');
   const patchFile = join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml');
   await mkdir(join(dshHome, 'profiles', 'desktop'), { recursive: true });
   // <DSH_HOME>/cordis.patch.yml 是全局补丁层，也会加载
   const globalFile = join(dshHome, 'cordis.patch.yml');
-  await writeFile(globalFile, "- insert:\n    - id: mcp-global\n      name: '@deepseek-ai/dsh-mcp-client'\n      config: { serverName: global, transport: stdio, command: x }\n");
-  const yamlText = [
+  const globalText = "- insert:\n    - id: mcp-global\n      name: '@deepseek-ai/dsh-mcp-client'\n      config: { serverName: global, transport: stdio, command: x, cwd: /tmp }\n";
+  await writeFile(globalFile, globalText);
+  const head = [
     '# HINDSIGHT_START',
     '- insert:',
     '    - id: hindsight',
     '      name: "file:///tmp/dsh.js"',
     '# HINDSIGHT_END',
     '',
+    '# MCP_START',
     '- insert:',
     '    - id: mcp-github',
     "      name: '@deepseek-ai/dsh-mcp-client'",
@@ -151,9 +152,11 @@ test('MCP：DSH 原生从全局与 profile 两层 cordis.patch.yml 只读列出 
     '        serverName: github',
     '        transport: stdio',
     '        command: npx',
-    "        args: ['-y', '@modelcontextprotocol/server-github']",
+    "        args: [ '-y', '@modelcontextprotocol/server-github' ]",
     '        env:',
     '          GITHUB_TOKEN: !!js process.env.GITHUB_TOKEN',
+  ];
+  const web = [
     '    - id: mcp-web',
     "      name: '@deepseek-ai/dsh-mcp-client'",
     '      config:',
@@ -162,34 +165,90 @@ test('MCP：DSH 原生从全局与 profile 两层 cordis.patch.yml 只读列出 
     '        url: http://localhost:3000/mcp',
     '        headers:',
     '          X-Team: dsh',
-    '',
-  ].join('\n');
+  ];
+  // 用 yaml 库的输出风格（flow 列表带空格、文末注释前空一行），未改动的部分才能逐字比对
+  const yamlText = [...head, ...web, '', '# MCP_END', ''].join('\n');
   await writeFile(patchFile, yamlText);
 
   const state = await service.state();
   const dsh = state.harnesses.find(h => h.id === 'dsh');
-  assert.equal(dsh.supportsMcp, false);
-  assert.equal(dsh.mcpReadOnly, true);
+  assert.equal(dsh.supportsMcp, true);
   assert.equal(dsh.mcpFile, `${globalFile} + ${patchFile}`);
+  assert.equal(dsh.mcpWriteFile, patchFile);
   const github = state.mcp.rows.find(r => r.key === 'github').harnesses.dsh.spec;
-  assert.equal(github.transport, 'stdio');
   assert.deepEqual([github.command, github.args], ['npx', ['-y', '@modelcontextprotocol/server-github']]);
-  assert.equal(github.env.GITHUB_TOKEN, '!!js process.env.GITHUB_TOKEN', '!!js 按原文保留，不执行');
-  const web = state.mcp.rows.find(r => r.key === 'web').harnesses.dsh.spec;
-  assert.deepEqual([web.transport, web.url, web.headers], ['http', 'http://localhost:3000/mcp', { 'X-Team': 'dsh' }]);
+  assert.deepEqual(github.envRefs, ['GITHUB_TOKEN'], '!!js process.env.同名变量 视为引用宿主机变量，不执行');
+  const webSpec = state.mcp.rows.find(r => r.key === 'web').harnesses.dsh.spec;
+  assert.deepEqual([webSpec.transport, webSpec.url, webSpec.headers], ['http', 'http://localhost:3000/mcp', { 'X-Team': 'dsh' }]);
   assert.equal(state.mcp.rows.some(r => r.key === 'hindsight'), false, '只取 dsh-mcp-client 条目');
   assert.equal(state.mcp.rows.find(r => r.key === 'global').harnesses.dsh.spec.command, 'x', '全局补丁里的也列出');
 
-  // 只读：编辑、移除都拒绝，文件不变
-  const removed = await service.action({ type: 'mcp.remove', key: 'github', harness: 'dsh' });
-  assert.equal(removed.ok, false);
-  await assert.rejects(() => service.action({ type: 'mcp.save', mode: 'edit', key: 'github', harnesses: ['dsh'], spec: { command: 'x' } }), /编辑只能修改一个已有该 MCP 的端|至少选择一个可写入 MCP 的端/);
-  assert.equal(await readFile(patchFile, 'utf8'), yamlText);
+  // 新增：写入 profile 补丁，追加到已有 MCP 条目的 insert 段末尾；引用变量写成 !!js，其余内容逐字不变
+  await service.action({ type: 'mcp.save', key: 'brave', harnesses: ['dsh'], spec: { transport: 'stdio', command: 'npx', args: ['-y', 'brave'], env: { MODE: 'fast' }, envRefs: ['BRAVE_KEY'] } });
+  let text = await readFile(patchFile, 'utf8');
+  assert.equal(text, [...head, ...web,
+    '    - id: mcp-brave',
+    '      name: "@deepseek-ai/dsh-mcp-client"',
+    '      config:',
+    '        serverName: brave',
+    '        transport: stdio',
+    '        command: npx',
+    '        args:',
+    '          - -y',
+    '          - brave',
+    '        env:',
+    "          BRAVE_KEY: !!js process.env.BRAVE_KEY ?? ''",
+    '          MODE: fast',
+    '', '# MCP_END', ''].join('\n'));
+  assert.equal(await readFile(globalFile, 'utf8'), globalText, '新增不动全局补丁');
+  assert.deepEqual((await service.state()).mcp.rows.find(r => r.key === 'brave').harnesses.dsh.spec.envRefs, ['BRAVE_KEY']);
 
-  // 损坏：报读取错误，其他端照常
+  // 已存在拒绝；DSH 的 serverName 规则更严（不能含 . 和 @、最长 32 位）
+  await assert.rejects(() => service.action({ type: 'mcp.save', key: 'brave', harnesses: ['dsh'], spec: { command: 'x' } }), /在 DSH 原生 已存在/);
+  await assert.rejects(() => service.action({ type: 'mcp.save', key: 'a.b', harnesses: ['dsh', 'codex'], spec: { command: 'x' } }), /DSH 原生的 MCP key/);
+  await assert.rejects(() => service.action({ type: 'mcp.save', key: 'x'.repeat(33), harnesses: ['dsh'], spec: { command: 'x' } }), /DSH 原生的 MCP key/);
+  // 引用变量名会拼进 !!js 表达式，必须是合法标识符
+  await assert.rejects(() => service.action({ type: 'mcp.save', key: 'evil', harnesses: ['dsh'], spec: { command: 'x', envRefs: ['A;require("x")'] } }), /环境变量名不合法/);
+
+  // 编辑：改条目所在的文件；全局里的条目保留未建模字段（cwd），profile 补丁不动
+  const profileBefore = await readFile(patchFile, 'utf8');
+  await service.action({ type: 'mcp.save', mode: 'edit', key: 'global', harnesses: ['dsh'], spec: { transport: 'stdio', command: 'y', args: ['--v'] } });
+  const globalServer = (await service.state()).mcp.rows.find(r => r.key === 'global').harnesses.dsh;
+  assert.deepEqual([globalServer.spec.command, globalServer.spec.args, globalServer.extras.cwd], ['y', ['--v'], '/tmp']);
+  assert.equal(await readFile(patchFile, 'utf8'), profileBefore);
+  // 编辑 http 条目：id、name 不变，transport 写回 streamable-http
+  await service.action({ type: 'mcp.save', mode: 'edit', key: 'web', harnesses: ['dsh'], spec: { transport: 'http', url: 'http://localhost:4000/mcp' } });
+  text = await readFile(patchFile, 'utf8');
+  assert.match(text, /- id: mcp-web\n {6}name: '@deepseek-ai\/dsh-mcp-client'\n {6}config:\n {8}serverName: web\n {8}transport: streamable-http\n {8}url: http:\/\/localhost:4000\/mcp\n/);
+  assert.match(text, /GITHUB_TOKEN: !!js process\.env\.GITHUB_TOKEN/, '其他条目的 !!js 原样保留');
+
+  // 移除：两层里的同名条目都删；删空的 insert 段整段移除，上方注释保留
+  await writeFile(globalFile, globalText.replaceAll('global', 'github'));
+  const removed = await service.action({ type: 'mcp.remove', key: 'github', harness: 'dsh' });
+  assert.equal(removed.ok, true);
+  assert.equal((await service.state()).mcp.rows.some(r => r.key === 'github'), false);
+  assert.equal(await readFile(globalFile, 'utf8'), '[]\n', '全局补丁里唯一的条目删掉后留下空的补丁列表');
+  text = await readFile(patchFile, 'utf8');
+  assert.match(text, /# HINDSIGHT_START\n- insert:\n {4}- id: hindsight\n/);
+  assert.match(text, /# MCP_START\n- insert:\n {4}- id: mcp-web\n/, '删掉第一条后，块开始注释仍在段首');
+  for (const key of ['web', 'brave']) await service.action({ type: 'mcp.remove', key, harness: 'dsh' });
+  text = await readFile(patchFile, 'utf8');
+  assert.match(text, /# MCP_START/);
+  assert.match(text, /# MCP_END/);
+  assert.match(text, /- id: hindsight/, '其他插件配置不动');
+  assert.equal((await service.state()).mcp.rows.filter(r => r.harnesses.dsh).length, 0);
+
+  // profile 补丁不存在时新建
+  await rm(patchFile);
+  await service.action({ type: 'mcp.save', key: 'fresh', harnesses: ['dsh'], spec: { transport: 'http', url: 'https://example.com/mcp', headers: { A: 'b' } } });
+  assert.equal(await readFile(patchFile, 'utf8'), '- insert:\n    - id: mcp-fresh\n      name: "@deepseek-ai/dsh-mcp-client"\n      config:\n        serverName: fresh\n        transport: streamable-http\n        url: https://example.com/mcp\n        headers:\n          A: b\n');
+
+  // 损坏：报读取错误，不写入
   await writeFile(patchFile, '- insert: [\n');
   const broken = await service.state();
   assert.match(broken.mcp.errors.dsh, /解析 .*cordis\.patch\.yml 失败/);
+  await assert.rejects(() => service.action({ type: 'mcp.save', key: 'other', harnesses: ['dsh'], spec: { command: 'x' } }), /解析 .*cordis\.patch\.yml 失败/);
+  assert.equal(await readFile(patchFile, 'utf8'), '- insert: [\n');
 });
 
 // 三端已装插件的记录：Claude 装了 tidy@tools，Codex 装了内置的 browser@openai-bundled，Antigravity 装了同名的 tidy

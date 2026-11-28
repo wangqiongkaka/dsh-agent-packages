@@ -7,7 +7,7 @@
 - **本机配置即真相**：不维护清单与锁文件。页面每次读取 4 端（Codex、Claude Code、Antigravity、DSH 原生）的真实目录与配置文件，按名称合并列出 Skills、MCP 与插件；手工安装的条目刷新后即出现，可直接同步到其他端。只有规则片段由本插件存储（`<DSH_HOME>/dsh-agent-packages/instructions/snippets.json`）。
 - **条目 × 端矩阵**：Skills / MCP / 插件 / 规则 4 个视图，每行一个条目、右侧 4 列对齐各端，格子是开关：点亮立即同步，熄灭先行内确认；只有该端操作成功、且重新读取记录确认生效后才翻转。
 - **Skills**：开启某端 = 在该端 Skills 目录建软链指向已有内容（优先实体目录）；关闭软链直接删除，实体目录移入回收目录 `<DSH_HOME>/dsh-agent-packages/trash/`（不直接删除），仍被其他端软链引用的目录拒绝关闭。
-- **MCP**：读取 Codex `config.toml`、Claude Code `.claude.json`、Antigravity `mcp_config.json`；开启某端 = 把已有配置翻译成该端格式写入（环境变量引用 `${KEY}` 与 Codex `env_vars` 互转）；支持手工添加与编辑，写回时保留各端原有的未建模字段（如 `alwaysLoad`）。全部写入局部合并、原子替换。
+- **MCP**：读取 Codex `config.toml`、Claude Code `.claude.json`、Antigravity `mcp_config.json`、DSH 原生的两层 `cordis.patch.yml`（`@deepseek-ai/dsh-mcp-client` 条目；新增写入当前 profile 的补丁，编辑改条目所在文件，移除清掉两层的同名条目）；开启某端 = 把已有配置翻译成该端格式写入（环境变量引用 `${KEY}` 与 Codex `env_vars` 互转）；支持手工添加与编辑，写回时保留各端原有的未建模字段（如 `alwaysLoad`）。全部写入局部合并、原子替换。
 - **插件**：参照各端原生流程「先添加市场再安装插件」。Claude Code 用 `plugin marketplace add` / `plugin install|uninstall|update`（经 dsh-harness-provider 配置的 `claudeCommand` 与 `CLAUDE_CONFIG_DIR`），Codex 用 `plugin marketplace add|upgrade` / `plugin add|remove`，Antigravity 内置市场用 `plugin install 名称@市场`、其他市场用本地插件目录安装（agy 会转换 Claude Code 格式）。市场里的插件来自本地 `marketplace.json`，展开即可浏览并安装。所有 CLI 调用带超时、关闭 stdin，避免等待交互。
 - **规则（AGENTS.md / CLAUDE.md）**：规则由多条片段组成，开关决定写入哪些端，各端文件严格等于开启片段按顺序拼接；只写拼接结果有变化的端，覆盖外部修改前确认；本机文件可原样纳管为片段；旧的「公共 + 私有」内容自动迁移（逐字节一致，旧文件保留）。软链目标原子拆分为独立文件。
 - **不做的事**：不从 GitHub 安装 Skills / MCP、不解析仓库、不调用 AI 分析、不管理 CLI 工具（如 codegraph）的安装升级、不查 Skills / MCP 的远端版本。

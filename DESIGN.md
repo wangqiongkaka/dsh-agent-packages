@@ -248,7 +248,7 @@ components:
 
 - 5 个视图「Skills｜MCP｜Hooks｜插件｜规则」共用同一种矩阵：每行一个条目；多端视图右侧按所选端对齐状态列（三列网格 + `subgrid`），端名并入第一个标题行；规则视图固定 4 端。
 - 每个列表的第一行（标题 + 端名列头）吸顶（`position: sticky; top: 0`，底部 1px 分隔线），滚动长列表时仍看得到列名；矩阵外框用 `overflow: clip` 保留圆角裁剪，不能改回 `hidden`（会让吸顶失效）。
-- **格子**：Skills 与插件是只读状态格（`MatrixCells`，`role="img"`），没有该条目的端显示短横。MCP 与规则的格子是开关（`role="switch"`）：MCP 只有已有该 key 的端可点，点了先在行内确认（写明移除什么）再从该端移除；没有该 key 的可写端显示静态短横，标签提示「要写入该端请用『编辑』」；规则开关决定片段写入哪些端。只有该端操作成功才翻转，失败时保持原状并在行内与执行记录里写明原因。不可用的端置灰并说明原因（如「DSH 原生没有可写入的 MCP 配置文件」）。
+- **格子**：Skills 与插件是只读状态格（`MatrixCells`，`role="img"`），没有该条目的端显示短横。MCP 与规则的格子是开关（`role="switch"`）：MCP 只有已有该 key 的端可点，点了先在行内确认（写明移除什么）再从该端移除；没有该 key 的可写端显示静态短横，标签提示「要写入该端请用『编辑』」；规则开关决定片段写入哪些端。只有该端操作成功才翻转，失败时保持原状并在行内与执行记录里写明原因。不可用的端置灰并说明原因（如「某端没有可写入的 MCP 配置文件」）。
 - 格子只显示图形，开关与只读状态格同一外观：绿色 ✓＝存在，灰色 ＋＝不存在（可开启，规则用），灰色短横＝没有或不可用，红色 ✕＝损坏（失效软链），旋转圈＝执行中；可点的格子悬停有浅底；只读状态格（规则文件、未纳管文件）用 ✓ / ◇ / ✕ / 文档图标并在下方写状态文字。每格 `aria-label` 写明端名与状态。
 - 行信息列：展开箭头 + 名称（悬停显示全名）+ 必要徽章，保持一行，空间不足只截断名称；Skills、MCP、插件与规则展开后显示详细说明。行末是图标按钮：MCP「编辑」、规则「上移 / 下移 / 删除」；没有「更多」菜单。
 - 执行中：被点的格子 / 按钮显示进行时；写操作串行，执行期间其他写操作禁用。提示条与执行记录只属于触发它们的视图；执行记录默认折叠为一行摘要，失败时自动展开。
@@ -258,7 +258,10 @@ components:
 1. **Skills**：只读。行 = 4 端 Skills 目录与各端已启用插件的 `skills/` 目录里出现过的 Skill 名称（按名称合并，不单独分组；同一端 Skills 目录里已有同名项时以目录为准）。插件启用状态取自各端记录：Claude Code `settings.json` 的 `enabledPlugins`、Codex `config.toml` 插件段的 `enabled`、Antigravity `config/config.json` 的 `plugins.<名称>.enabled`，没有记录视为启用；停用插件的 Skill 不列。来自插件的条目在展开详情与格子标签里写明「插件 X」。平铺列表按名称排序。格子标签写明实体目录或软链指向。安装、同步与删除由用户在各端手工处理。
    - 展开后显示路径（插件来的写「插件 X · 路径」，失效软链在路径后注明）；失效软链保留「失效软链」徽章，多端视图格子显示 ✕；单端和多端视图均可展开。
 2. **MCP**：行 = 4 端 MCP 配置里出现过的 Server key（Codex `config.toml`、Claude Code `.claude.json`、Antigravity `mcp_config.json`、DSH 原生的两层 `cordis.patch.yml`）。
-   - DSH 原生只读：MCP 由 DSH 自带的 `@deepseek-ai/dsh-mcp-client` 插件提供，DSH 会加载两层补丁：全局 `<DSH_HOME>/cordis.patch.yml` 与当前 profile 的 `<DSH_HOME>/profiles/<名字>/cordis.patch.yml`（改动后 DSH 立即热重载；profile 取 DSH 后台进程工作目录，不在 DSH 里运行时按 `profiles/desktop`），两份都读，全局在前、profile 在后，同名时后者覆盖。每台服务器是补丁里 `- insert:` 下一条 `name: '@deepseek-ai/dsh-mcp-client'` 的配置，key 取 `config.serverName`（`stdio` 读 command / args / env / cwd，`streamable-http` 读 url / headers；`!!js` 表达式按原文显示，不执行）。用 `yaml` 库解析（构建时打进服务端包）；文件不存在视为没有，解析失败在列表上方报读取错误。DSH 格子显示已有但不可点（「DSH 原生 暂只支持查看」）；只看 DSH 时行末没有「编辑」「移除」，只能「添加到其他端」；添加表单里 DSH 卡片不可勾选。服务端写入沿用 `mcpFile` 判断，DSH 没有 `mcpFile`，编辑、移除一律拒绝。
+   - DSH 原生：MCP 由 DSH 自带的 `@deepseek-ai/dsh-mcp-client` 插件提供，DSH 会加载两层补丁：全局 `<DSH_HOME>/cordis.patch.yml` 与当前 profile 的 `<DSH_HOME>/profiles/<名字>/cordis.patch.yml`（改动后 DSH 立即热重载；profile 取 DSH 后台进程工作目录，不在 DSH 里运行时按 `profiles/desktop`），两份都读，全局在前、profile 在后，同名时后者覆盖。每台服务器是补丁里 `- insert:` 下一条 `name: '@deepseek-ai/dsh-mcp-client'` 的配置，key 取 `config.serverName`（`stdio` 读写 command / args / env，`streamable-http` 读写 url / headers；cwd、超时等其他字段编辑时原样保留）。用 `yaml` 库的 Document API 局部修改（构建时打进服务端包），注释、标记块与其他插件配置的内容保留，但格式会按 yaml 库规整（如 flow 列表写成 `[ a, b ]`、文末注释前空一行；DSH 自己写这些文件时也是这种格式）；`!!js` 表达式读出为文本「!!js …」，写回时还原为标签，不执行；引用宿主机变量写成 `!!js process.env.KEY ?? ''`（变量名必须是合法标识符；变量缺失时取空串，因为 dsh-mcp-client 的 env 只收字符串，`undefined` 会让整条配置校验失败），读到同名的这种写法（带或不带 `?? ''`）视为变量引用。文件不存在视为没有，解析失败在列表上方报读取错误且不写入。
+     - 添加写入当前 profile 的补丁（用户决定）：追加到该文件里已有 MCP 条目所在的 `insert` 段末尾，没有就在文件末尾新增一段；条目 id 取 `mcp-<key>`，与两层补丁里已有 id 重名时加 `-2`、`-3`。DSH 要求 serverName 匹配 `^[A-Za-z0-9_-]{1,32}$`，比其他端严：勾选 DSH 时 key 不符合，DSH 卡片标「key 只能含字母、数字、_ 和 -，最长 32 位」、右侧报错并禁用保存，服务端同样拒绝。预览按补丁里 `config:` 的 YAML 显示，文件写 profile 补丁路径。
+     - 编辑改条目所在的文件（两层都有时改 profile 那份，与列表显示一致），只替换该条目的 `config`，id 与 name 不变。
+     - 移除删掉两层补丁里所有同名条目（只删一层会让另一层的露出来），确认文案写明这一点；`insert` 段删空后整段移除，条目上方的注释挪给下一项保留。
    - 「编辑」只对所选端里有该 key 的可写端开放，避免改到当前没在看的端。
    - 移除：点亮的格子点击后行内确认，从该端配置移除这个 key（`mcp.remove`，局部修改，不动其他条目）。没有该 key 的端不能点亮，写入其他端用「编辑」勾选。
    - 「添加 MCP」表单手工填写（key、传输方式、命令与参数或 URL、Key-Value 环境变量、写入哪些端），写入时翻译成各端格式（command / args / env / url / headers 互通，环境变量引用 `${KEY}` 与 Codex `env_vars` 互转）。端卡片写明「将新增」；key 已在某个勾选的端存在时卡片标「已有该 key，请用编辑修改」、右侧报错并禁用保存，服务端 `mcp.save`（`mode: 'add'`，缺省即按 add 处理）同样拒绝。环境变量每行可切换「各端相同 / 按端不同」：按端不同时每个勾选的端各填一个值（如 `HINDSIGHT_MCP_HARNESS`），保存时按端发送各自的定义（`specs`）。主按钮「添加到 N 端」。

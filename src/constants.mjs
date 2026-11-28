@@ -40,6 +40,7 @@ export function resolveHarnessPaths(options = {}) {
   const dshHome = resolve(options.dshHome || process.env.DSH_HOME || join(home, '.dsh'));
   const codexHome = resolve(options.codexHome || process.env.CODEX_HOME || join(home, '.codex'));
   const explicitClaudeConfigDir = resolveConfigPath(options.claudeConfigDir || process.env.CLAUDE_CONFIG_DIR, home);
+  const profilePatch = join(dshProfileDir(dshHome, options.dshProfileDir), 'cordis.patch.yml');
   return {
     home,
     dshHome,
@@ -63,11 +64,12 @@ export function resolveHarnessPaths(options = {}) {
     },
     dsh: {
       skillsDir: join(dshHome, 'skills'),
-      mcpFile: null,
-      // DSH 原生的 MCP 由自带的 dsh-mcp-client 插件提供，每台服务器是补丁里的一条配置；页面只读。
-      // 两层补丁都会加载：<DSH_HOME>/cordis.patch.yml（全局）与当前 profile 的 cordis.patch.yml
-      mcpReadFiles: [join(dshHome, 'cordis.patch.yml'), join(dshProfileDir(dshHome, options.dshProfileDir), 'cordis.patch.yml')],
-      mcpFormat: 'none',
+      // DSH 原生的 MCP 由自带的 dsh-mcp-client 插件提供，每台服务器是补丁里的一条配置。
+      // 两层补丁都会加载：<DSH_HOME>/cordis.patch.yml（全局）与当前 profile 的 cordis.patch.yml；
+      // 新增写入 profile 补丁（mcpFile），编辑、移除改条目所在的文件
+      mcpFile: profilePatch,
+      mcpReadFiles: [join(dshHome, 'cordis.patch.yml'), profilePatch],
+      mcpFormat: 'yaml-dsh',
       instructionsFile: join(dshHome, 'AGENTS.md'),
     },
   };

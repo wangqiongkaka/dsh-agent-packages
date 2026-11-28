@@ -144,7 +144,7 @@ function harnessStrip(state, tab) {
     key: h.id,
     title: h.label,
     value: tab === 'skills' ? h.skillsDir
-      : tab === 'mcp' ? (h.mcpFile ? `${h.mcpFile}${h.mcpReadOnly ? '（只读）' : ''}` : '没有 MCP 配置文件')
+      : tab === 'mcp' ? (h.mcpFile || '没有 MCP 配置文件')
         : tab === 'plugins' ? (h.supportsPlugins ? `${h.command} plugin` : '没有插件机制')
           : tab === 'hooks' ? (h.hooksFile || '没有 hooks 机制')
           : h.instructionsFile,
