@@ -742,7 +742,7 @@
   .ap-col-head { display: none; }
   .ap-matrix-group { display: flex; }
   /* 右侧内边距 6px：给行末图标按钮向外扩 6px 的可点区域留位置 */
-  .ap-matrix-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; padding: 8px 6px 6px 12px; }
+  .ap-matrix-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; padding: 6px; }
   .ap-matrix-row > .ap-cells { grid-column: 1 / -1; grid-row: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
   .ap-cell { width: auto; }
   /* 只读格没有可点区域，给整格留出触控高度；可点的开关格铺满这一格 */
