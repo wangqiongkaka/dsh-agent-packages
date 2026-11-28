@@ -14,20 +14,12 @@ function specSummary(spec) {
   return spec.transport === 'http' ? spec.url : [spec.command, ...spec.args].join(' ');
 }
 
-// 与服务端一致性判断同口径：比较变量名，不比较变量值
-const specShape = spec => (spec ? JSON.stringify({ ...spec, env: Object.keys(spec.env).sort() }) : 'null');
-
 // 某变量在某端的值：具体值、''（引用宿主机变量）或 undefined（该端没有这个变量）
 const envValue = (spec, key) => (key in spec.env ? spec.env[key] : spec.envRefs.includes(key) ? '' : undefined);
 
-// 编辑时：各端取值不同的变量自动切到「按端不同」并填入各端现有的值
-function draftFromSpec(key, spec, harnesses, { baseHarness = '', inconsistent = false, row = null } = {}) {
-  const present = row ? HARNESS_IDS.filter(h => row.harnesses[h]) : [];
-  const envRows = [...Object.keys(spec?.env ?? {}), ...(spec?.envRefs ?? [])].map(k => {
-    const perHarness = Object.fromEntries(present.map(h => [h, envValue(row.harnesses[h].spec, k) ?? '']));
-    const value = envValue(spec, k);
-    return new Set(Object.values(perHarness)).size > 1 ? { key: k, value, perHarness } : { key: k, value };
-  });
+// 表单底稿：添加时 spec 为空；编辑时是被编辑那一端的配置，row 用来取该端原有的未建模字段做预览
+function draftFromSpec(key, spec, harnesses, { baseHarness = '', row = null } = {}) {
+  const envRows = [...Object.keys(spec?.env ?? {}), ...(spec?.envRefs ?? [])].map(k => ({ key: k, value: envValue(spec, k) }));
   return {
     key,
     transport: spec?.transport || 'stdio',
@@ -37,7 +29,6 @@ function draftFromSpec(key, spec, harnesses, { baseHarness = '', inconsistent = 
     envRows: envRows.length ? envRows : [{ key: '', value: '' }],
     harnesses,
     baseHarness,
-    inconsistent,
     row,
   };
 }
@@ -73,16 +64,6 @@ function previewText(harnessId, key, config) {
   return lines.join('\n') + tables.join('\n');
 }
 
-function targetNote(draft, harnessId) {
-  const row = draft.row;
-  if (!row) return '将新增';
-  const entry = row.harnesses[harnessId];
-  if (!entry) return '未配置 · 将新增';
-  if (harnessId === draft.baseHarness) return '底稿所在端 · 已配置';
-  // 只是变量值不同不算配置不同：按端不同的变量会各自保留
-  return specShape(entry.spec) === specShape(row.harnesses[draft.baseHarness]?.spec) ? '已配置' : '配置不同 · 勾选会覆盖为此配置';
-}
-
 function McpForm({ ctx, initial, editing, onClose }) {
   const { state, busy, run, pendingKey } = ctx;
   const [draft, setDraft] = useState(initial);
@@ -94,8 +75,15 @@ function McpForm({ ctx, initial, editing, onClose }) {
     : { perHarness: Object.fromEntries(draft.harnesses.map(h => [h, row.value ?? ''])) });
   const spec = specFromDraft(draft, draft.harnesses[0]);
   const specs = Object.fromEntries(draft.harnesses.map(h => [h, specFromDraft(draft, h)]));
-  const save = () => run({ type: 'mcp.save', key: draft.key.trim(), harnesses: draft.harnesses, spec, specs }, 'mcp.save', onClose);
-  const canSave = draft.key.trim() && draft.harnesses.length && (draft.transport === 'http' ? draft.url.trim() : draft.command.trim());
+  // 编辑只改一个端；添加时 key 已在所选端存在就不能保存（不覆盖、不同步）
+  const existing = state.mcp.rows.find(row => row.key === draft.key.trim());
+  const taken = editing ? [] : draft.harnesses.filter(h => existing?.harnesses[h]);
+  const present = editing ? HARNESS_IDS.filter(h => draft.row.harnesses[h]) : [];
+  const switchTarget = h => setDraft(draftFromSpec(draft.key, draft.row.harnesses[h].spec, [h], { baseHarness: h, row: draft.row }));
+  const save = () => run(editing
+    ? { type: 'mcp.save', mode: 'edit', key: draft.key.trim(), harnesses: draft.harnesses, spec }
+    : { type: 'mcp.save', mode: 'add', key: draft.key.trim(), harnesses: draft.harnesses, spec, specs }, 'mcp.save', onClose);
+  const canSave = draft.key.trim() && draft.harnesses.length && !taken.length && (draft.transport === 'http' ? draft.url.trim() : draft.command.trim());
   const key = draft.key.trim() || '<key>';
   const previews = draft.harnesses.map(h => {
     const meta = state.harnesses.find(item => item.id === h);
@@ -106,21 +94,32 @@ function McpForm({ ctx, initial, editing, onClose }) {
     }
   });
   return (
-    <section className="ap-card ap-editor ap-form" aria-label={editing ? `编辑 MCP ${draft.key}` : '添加 MCP'}>
+    <section className="ap-card ap-editor ap-form" aria-label={editing ? `编辑 MCP ${draft.key}` : draft.lockKey ? `添加 ${draft.key} 到其他端` : '添加 MCP'}>
       <div className="ap-editor-head">
-        <h3>{editing ? <>编辑 <span className="ap-mono">{draft.key}</span></> : '添加 MCP'}</h3>
-        {draft.baseHarness && !draft.inconsistent && <p className="ap-help">底稿取自 {harnessLabel(draft.baseHarness)}。</p>}
+        <h3>{editing ? <>编辑 <span className="ap-mono">{draft.key}</span></> : draft.lockKey ? <>添加 <span className="ap-mono">{draft.key}</span> 到其他端</> : '添加 MCP'}</h3>
+        {editing && <p className="ap-help">修改 {harnessLabel(draft.baseHarness)} 的配置，其他端不受影响。</p>}
+        {draft.lockKey && <p className="ap-help">用 {harnessLabel(draft.baseHarness)} 的配置预填，保存前可修改；只能添加到还没有这个 key 的端。</p>}
       </div>
-      {draft.inconsistent && (
-        <p className="ap-info">底稿取自 {harnessLabel(draft.baseHarness)}。各端配置不同（可能是有意的），默认只写回底稿所在的端；勾选其他端会用这份配置覆盖它们。</p>
-      )}
       <div className="ap-form-body">
         <div className="ap-form-main">
           <div className="ap-field">
             <label htmlFor="ap-mcp-key">Server key</label>
-            <input id="ap-mcp-key" className="ap-input ap-mono" placeholder="如 playwright" value={draft.key} disabled={editing} onChange={e => set({ key: e.target.value })} />
+            <input id="ap-mcp-key" className="ap-input ap-mono" placeholder="如 playwright" value={draft.key} disabled={editing || draft.lockKey} onChange={e => set({ key: e.target.value })} />
             {editing && <p className="ap-help">编辑时不能修改 Server key。</p>}
           </div>
+          {present.length > 1 && (
+            <div className="ap-field">
+              <span className="ap-field-label" id="ap-mcp-target">修改哪一端</span>
+              <div className="ap-seg" role="radiogroup" aria-labelledby="ap-mcp-target">
+                {present.map(h => (
+                  <label key={h} className={`ap-seg-item ${draft.baseHarness === h ? 'is-on' : ''}`.trim()}>
+                    <input type="radio" name="ap-mcp-target" value={h} checked={draft.baseHarness === h} onChange={() => switchTarget(h)} />
+                    {harnessLabel(h)}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="ap-field">
             <span className="ap-field-label" id="ap-mcp-transport">传输方式</span>
             <div className="ap-seg" role="radiogroup" aria-labelledby="ap-mcp-transport">
@@ -183,18 +182,20 @@ function McpForm({ ctx, initial, editing, onClose }) {
                       </>
                     )}
                     <div className="ap-kv-acts">
-                      <button type="button" className="ap-link-btn" aria-pressed={Boolean(row.perHarness)} onClick={() => toggleSplit(index, row)}>
-                        {row.perHarness ? '各端相同' : '按端不同'}
-                      </button>
+                      {!editing && (
+                        <button type="button" className="ap-link-btn" aria-pressed={Boolean(row.perHarness)} onClick={() => toggleSplit(index, row)}>
+                          {row.perHarness ? '各端相同' : '按端不同'}
+                        </button>
+                      )}
                       <IconButton icon="trash" label={`删除第 ${index + 1} 行环境变量`} className="is-danger" onClick={() => set({ envRows: draft.envRows.filter((_, i) => i !== index) })} />
                     </div>
                   </div>
                 ))}
               </div>
-              <p className="ap-help">值留空表示引用本机同名环境变量；写入 Codex 时转为 env_vars。「按端不同」时每个勾选的端分别填写，如 HINDSIGHT_MCP_HARNESS。</p>
+              <p className="ap-help">值留空表示引用本机同名环境变量；写入 Codex 时转为 env_vars。{!editing && '「按端不同」时每个勾选的端分别填写，如 HINDSIGHT_MCP_HARNESS。'}</p>
             </div>
           )}
-          <fieldset className="ap-field ap-fieldset">
+          {!editing && <fieldset className="ap-field ap-fieldset">
             <legend className="ap-field-label">写入到</legend>
             <div className="ap-targets">
               {state.harnesses.map(h => {
@@ -204,22 +205,23 @@ function McpForm({ ctx, initial, editing, onClose }) {
                     <input
                       type="checkbox"
                       checked={checked}
-                      disabled={!h.supportsMcp}
+                      disabled={!h.supportsMcp || (Boolean(existing?.harnesses[h.id]) && !checked)}
                       onChange={() => set({ harnesses: checked ? draft.harnesses.filter(x => x !== h.id) : [...draft.harnesses, h.id] })}
                     />
                     <span>
                       <b>{h.label}</b>
-                      <small>{h.supportsMcp ? targetNote(draft, h.id) : '没有可写入的 MCP 配置文件'}</small>
+                      <small>{!h.supportsMcp ? '没有可写入的 MCP 配置文件' : existing?.harnesses[h.id] ? '已有该 key，请用编辑修改' : '将新增'}</small>
                     </span>
                   </label>
                 );
               })}
             </div>
-          </fieldset>
+          </fieldset>}
         </div>
         <aside className="ap-form-side" aria-label="将写入的配置">
           <h4>将写入</h4>
-          <p className="ap-help">只改动这个 key，其他条目与各端原有的其他字段（如 alwaysLoad）原样保留；没勾选的端不改动。</p>
+          <p className="ap-help">{editing ? '只改动这一端的这个 key，原有的其他字段（如 alwaysLoad）原样保留。' : '只新增这个 key，其他条目不动；没勾选的端不改动。'}</p>
+          {taken.length > 0 && <p className="ap-field-error" role="alert">「{draft.key.trim()}」在 {taken.map(harnessLabel).join('、')} 已存在，请取消勾选，或在列表里用「编辑」修改。</p>}
           {previews.length ? previews.map(item => (
             <div key={item.h} className="ap-preview-item">
               <span className="ap-preview-title">{harnessLabel(item.h)} · <span className="ap-mono">{item.file}</span></span>
@@ -231,7 +233,7 @@ function McpForm({ ctx, initial, editing, onClose }) {
       <div className="ap-editor-footer">
         <Button variant="outline" disabled={busy} onClick={onClose}>取消</Button>
         <Button variant="primary" disabled={busy || !canSave} onClick={save}>
-          {pendingKey === 'mcp.save' ? '保存中…' : `保存并写入${draft.harnesses.length ? ` ${draft.harnesses.length} 端` : ''}`}
+          {pendingKey === 'mcp.save' ? '保存中…' : editing ? `保存到 ${harnessLabel(draft.baseHarness)}` : `添加到${draft.harnesses.length ? ` ${draft.harnesses.length} 端` : ''}`}
         </Button>
       </div>
     </section>
@@ -290,13 +292,16 @@ export function McpView({ ctx, form, setForm }) {
   };
 
   const openEdit = row => {
-    // 底稿优先取所选端里的配置；各端配置不同时默认只写回底稿所在的端，避免一次编辑抹平各端有意保留的差异
-    const present = HARNESS_IDS.filter(h => row.harnesses[h]);
-    const base = picked.find(h => row.harnesses[h]) ?? present[0];
-    setForm({
-      editing: true,
-      initial: draftFromSpec(row.key, row.harnesses[base].spec, row.consistent ? present : [base], { baseHarness: base, inconsistent: !row.consistent, row }),
-    });
+    // 编辑只改一个端：默认第一个所选且有该 key 的端，表单里可切换到其他已有该 key 的端
+    const base = picked.find(h => row.harnesses[h]) ?? HARNESS_IDS.find(h => row.harnesses[h]);
+    setForm({ editing: true, initial: draftFromSpec(row.key, row.harnesses[base].spec, [base], { baseHarness: base, row }) });
+  };
+
+  // 添加到其他端：用该行所选端的配置预填添加表单，默认勾选还没有这个 key 的可写端；保存走添加，不覆盖已有的端
+  const addElsewhere = row => {
+    const base = picked.find(h => row.harnesses[h]) ?? HARNESS_IDS.find(h => row.harnesses[h]);
+    const targets = [...writableSet].filter(h => !row.harnesses[h]);
+    setForm({ editing: false, initial: { ...draftFromSpec(row.key, row.harnesses[base].spec, targets, { baseHarness: base }), lockKey: true } });
   };
 
   const renderRow = row => {
@@ -333,6 +338,10 @@ export function McpView({ ctx, form, setForm }) {
         ) : <span />}
         <div className="ap-pkg-actions">
           <IconButton icon="edit" label={`编辑 ${row.key}`} disabled={busy} onClick={() => openEdit(row)} />
+          {/* 没有可添加的端时留同宽空位，各行图标列对齐 */}
+          {[...writableSet].some(h => !row.harnesses[h])
+            ? <IconButton icon="copy" label={`把 ${row.key} 添加到其他端`} disabled={busy || Boolean(form)} onClick={() => addElsewhere(row)} />
+            : <span className="ap-icon-slot" aria-hidden="true" />}
           {!multi && (
             <IconButton
               icon="trash"
@@ -358,7 +367,7 @@ export function McpView({ ctx, form, setForm }) {
         </ul>
       )}
       {rows.length ? (
-        <div className={`ap-list ap-matrix ap-matrix-act ${multi ? '' : 'is-two'}`.trim()}>
+        <div className={`ap-list ap-matrix ap-matrix-act ${multi ? 'is-two' : 'is-three'}`}>
           <MatrixGroup title="MCP" count={rows.length} labels={multi} harnesses={picked} />
           {rows.map(renderRow)}
         </div>

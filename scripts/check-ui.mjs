@@ -77,6 +77,10 @@ try {
   await mkdir(join(agyDir, 'plugins', 'tidy'), { recursive: true });
   await writeFile(join(agyDir, 'plugins', 'tidy', 'plugin.json'), '{"name":"tidy","version":"1.0.1"}');
 
+  // —— Hooks：Claude 用户配置一条；Antigravity 按来源名分组一条
+  await writeFile(join(claudeDir, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Skill', hooks: [{ type: 'command', command: 'echo skill-used', timeout: 5 }] }] } }));
+  await writeFile(join(agyDir, 'hooks.json'), JSON.stringify({ 'coding-agents': { PreInvocation: [{ command: 'node agy-hook.js', timeout: 30 }] } }));
+
   // —— 规则：Codex 有 AGENTS.md，DSH 的 AGENTS.md 是指向它的软链
   await writeFile(join(codexDir, 'AGENTS.md'), '# 全局协作规则\n\n- 所有回复使用中文。\n');
   await symlink(join(codexDir, 'AGENTS.md'), join(dshHome, 'AGENTS.md'));
@@ -135,7 +139,7 @@ try {
   await page.goto(url);
   await page.getByRole('tab', { name: /Skills/ }).waitFor();
   const tabNames = await page.getByRole('tab').allInnerTexts();
-  assert.deepEqual(tabNames.map(t => t.replace(/\d+|需处理|待同步/g, '').trim()), ['Skills', 'MCP', '插件', '规则']);
+  assert.deepEqual(tabNames.map(t => t.replace(/\d+|需处理|待同步/g, '').trim()), ['Skills', 'MCP', 'Hooks', '插件', '规则']);
   assert.equal(await page.getByRole('button', { name: /添加包|解析仓库|检查更新/ }).count(), 0, '不再有清单、解析与版本检查入口');
 
   // 1. Skills：默认只看 Claude Code，只列该端有的、不显示状态格；没有分组、筛选与一致性徽章
@@ -158,6 +162,15 @@ try {
   assert.equal(await row('notes').getByRole('img', { name: 'Codex：没有' }).count(), 1);
   assert.equal(await row('tidy-helper').getByRole('img', { name: /^Claude Code：插件 tidy · / }).count(), 1);
   await page.screenshot({ path: 'artifacts/packages-skills.png', fullPage: true });
+  // 表头吸顶：页面往下滚后，标题与端名列头停在视口顶部
+  await page.setViewportSize({ width: 1360, height: 360 });
+  await page.evaluate(() => window.scrollTo(0, 240));
+  const matrixTop = (await page.locator('.ap-matrix').first().boundingBox()).y;
+  const headTop = (await page.locator('.ap-matrix > .ap-matrix-group').first().boundingBox()).y;
+  assert.ok(matrixTop < -10 && Math.abs(headTop) <= 1, `表头应吸顶：列表顶 ${matrixTop}，表头 ${headTop}`);
+  await page.screenshot({ path: 'artifacts/packages-sticky.png' });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.setViewportSize({ width: 1360, height: 1000 });
 
   // 2. MCP：添加 / 编辑写入所选端、跨格式翻译、格子只能移除、DSH 不可用
   await page.getByRole('tab', { name: /MCP/ }).click();
@@ -167,72 +180,107 @@ try {
   // 没有该 MCP 的端不能点亮同步，提示改用「编辑」
   assert.equal(await sw(pw, 'Codex').count(), 0, '没有该 MCP 的端不是开关');
   assert.equal(await pw.getByRole('img', { name: 'Codex：没有，要写入该端请用「编辑」' }).count(), 1);
-  // 编辑时勾选 Codex：按 Codex 格式写入
-  await page.getByRole('button', { name: '编辑 playwright' }).click();
-  await page.locator('.ap-editor .ap-check-item', { hasText: 'Codex' }).locator('input').check();
-  await page.getByRole('button', { name: /^保存并写入/ }).click();
-  await notice(/已把「playwright」写入 Claude Code、Codex/);
+  // 添加到 Codex：key 已在 Claude Code 存在时不能勾选写入（不覆盖、不同步），取消后只新增到 Codex
+  const check = (label, on = true) => page.locator('.ap-editor .ap-check-item', { hasText: label }).locator('input').setChecked(on);
+  const addBtn = () => page.locator('.ap-editor').getByRole('button', { name: /^添加到/ });
+  await page.getByRole('button', { name: '添加 MCP' }).click();
+  await page.locator('#ap-mcp-key').fill('playwright');
+  await page.locator('#ap-mcp-command').fill('npx');
+  await page.locator('#ap-mcp-args').fill('@playwright/mcp@latest');
+  await page.locator('#ap-mcp-env-key-0').fill('TOKEN');
+  await page.locator('.ap-editor [role="alert"]').getByText(/「playwright」在 Claude Code 已存在/).waitFor();
+  assert.equal(await addBtn().isDisabled(), true, 'key 已存在的端被勾选时不能保存');
+  await check('Claude Code', false);
+  await check('Antigravity', false);
+  await addBtn().click();
+  await notice(/已把「playwright」写入 Codex/);
   // 成功提示 3 秒后自动消失
   await page.locator('.ap-banner-notice').waitFor({ state: 'detached', timeout: 5000 });
   const codexPw = (await readCodexMcpServers(join(codexDir, 'config.toml'))).playwright;
   assert.equal(codexPw.command, 'npx');
   assert.deepEqual(codexPw.env_vars, ['TOKEN']);
-  // 手工添加
+  // 手工添加 HTTP
   await page.getByRole('button', { name: '添加 MCP' }).click();
   await page.locator('#ap-mcp-key').fill('local-api');
   await page.getByRole('radio', { name: /HTTP/ }).check();
   await page.locator('#ap-mcp-url').fill('https://example.com/mcp');
-  for (const label of ['Codex', 'Claude Code']) await page.locator('.ap-editor .ap-check-item', { hasText: label }).locator('input').uncheck();
+  await check('Codex', false);
+  await check('Claude Code', false);
   assert.match(await page.locator('.ap-form-side').innerText(), /"url": "https:\/\/example.com\/mcp"/);
   await page.screenshot({ path: 'artifacts/packages-mcp-form.png', fullPage: true });
-  await page.getByRole('button', { name: /^保存并写入/ }).click();
+  await addBtn().click();
   await row('local-api').waitFor();
   assert.equal((await readJsonMcpServers(join(agyDir, 'mcp_config.json')))['local-api'].url, 'https://example.com/mcp');
-  // 编辑 playwright：只写回 Claude，alwaysLoad 保留
+  // 编辑只改一个端：没有「写入到」与「按端不同」，用「修改哪一端」切换；改 Claude Code 时 alwaysLoad 保留、Codex 不动
   await page.getByRole('button', { name: '编辑 playwright' }).click();
   assert.equal(await page.locator('#ap-mcp-key').isDisabled(), true);
-  // 将写入预览与服务端同一份渲染：Claude Code 保留 alwaysLoad
+  assert.equal(await page.locator('.ap-editor').getByText('写入到').count(), 0);
+  assert.equal(await page.locator('.ap-editor').getByRole('button', { name: '按端不同' }).count(), 0);
+  await page.locator('.ap-editor').getByRole('radio', { name: 'Claude Code' }).check();
   assert.match(await page.locator('.ap-form-side').innerText(), /"alwaysLoad": true/);
   await page.locator('#ap-mcp-args').fill('@playwright/mcp@latest --headless');
-  await page.locator('.ap-editor .ap-check-item', { hasText: 'Codex' }).locator('input').uncheck();
-  await page.getByRole('button', { name: /^保存并写入/ }).click();
-  await notice(/已把「playwright」写入 Claude Code/);
+  await page.screenshot({ path: 'artifacts/packages-mcp-edit.png', fullPage: true });
+  await page.locator('.ap-editor').getByRole('button', { name: '保存到 Claude Code' }).click();
+  await notice(/已把「playwright」写入 Claude Code$/);
   const claudeJson = JSON.parse(await readFile(join(homeDir, '.claude.json'), 'utf8'));
   assert.equal(claudeJson.theme, 'dark');
   assert.equal(claudeJson.mcpServers.playwright.alwaysLoad, true);
   assert.deepEqual(claudeJson.mcpServers.playwright.args, ['@playwright/mcp@latest', '--headless']);
+  assert.deepEqual((await readCodexMcpServers(join(codexDir, 'config.toml'))).playwright.args, ['@playwright/mcp@latest'], '编辑一端不改其他端');
   // 展开：逐字段对比，参数一行高亮
   await row('playwright').getByRole('button', { name: 'playwright', exact: true }).click();
   assert.match(await row('playwright').locator('.ap-diff tr.is-diff').first().innerText(), /参数/);
-  // 各端配置不同时再编辑：默认只写回底稿所在的端，不抹平另一端
-  await page.getByRole('button', { name: '编辑 playwright' }).click();
-  await page.locator('.ap-editor').getByText(/底稿取自 Codex。各端配置不同/).waitFor();
-  assert.equal(await page.locator('.ap-editor .ap-check-item', { hasText: 'Claude Code' }).locator('input').isChecked(), false);
-  assert.equal(await page.locator('.ap-editor .ap-check-item', { hasText: 'Codex' }).locator('input').isChecked(), true);
-  await page.locator('.ap-editor').getByRole('button', { name: '取消' }).click();
-  // 关闭需确认
+  // 移除需确认
   await sw(row('codegraph'), 'Codex').click();
   await row('codegraph').locator('.ap-confirm p').getByText(/将从 Codex 的 MCP 配置移除「codegraph」/).waitFor();
   await page.locator('.ap-confirm').screenshot({ path: 'artifacts/packages-confirm.png' });
   await row('codegraph').locator('.ap-confirm').getByRole('button', { name: '取消' }).click();
-  // 按端不同的变量：只是值不同不算不一致；编辑时按端填入、全部勾选；新端单独填值，已有端保持各自的值
-  await page.getByRole('button', { name: '编辑 hindsight' }).click();
-  const hsVal = h => page.getByRole('textbox', { name: `HINDSIGHT_MCP_HARNESS 在 ${h} 的值` });
-  assert.equal(await hsVal('Codex').inputValue(), 'codex');
-  assert.equal(await hsVal('Claude Code').inputValue(), 'claude-code');
-  await page.locator('.ap-editor .ap-check-item', { hasText: 'Antigravity' }).locator('input').check();
-  await hsVal('Antigravity').fill('antigravity');
+  // 添加到其他端：用已有端的配置预填，key 锁定，已有该 key 的端不能勾选；保存走添加，已有的端不动
+  await page.getByRole('button', { name: '把 codegraph 添加到其他端' }).click();
+  assert.equal(await page.locator('#ap-mcp-key').isDisabled(), true);
+  assert.equal(await page.locator('#ap-mcp-key').inputValue(), 'codegraph');
+  assert.equal(await page.locator('#ap-mcp-command').inputValue(), 'codegraph');
+  const codexBox = page.locator('.ap-editor .ap-check-item', { hasText: 'Codex' }).locator('input');
+  assert.equal(await codexBox.isChecked(), false);
+  assert.equal(await codexBox.isDisabled(), true, '已有该 key 的端不能勾选');
+  await check('Claude Code', false);
+  await page.screenshot({ path: 'artifacts/packages-mcp-add-elsewhere.png', fullPage: true });
+  await addBtn().click();
+  await notice(/已把「codegraph」写入 Antigravity$/);
+  assert.equal((await readJsonMcpServers(join(agyDir, 'mcp_config.json'))).codegraph.command, 'codegraph');
+  assert.equal((await readCodexMcpServers(join(codexDir, 'config.toml'))).codegraph.command, 'codegraph');
+  // 把 hindsight 添加到 Antigravity：只新增这一端，已有端各自的值不动
+  await page.getByRole('button', { name: '添加 MCP' }).click();
+  await page.locator('#ap-mcp-key').fill('hindsight');
+  await page.locator('#ap-mcp-command').fill('node');
+  await page.locator('#ap-mcp-args').fill('mcp-server.js');
+  await page.locator('#ap-mcp-env-key-0').fill('HINDSIGHT_MCP_HARNESS');
+  await page.locator('#ap-mcp-env-val-0').fill('antigravity');
+  await check('Codex', false);
+  await check('Claude Code', false);
+  await addBtn().click();
+  await notice(/已把「hindsight」写入 Antigravity/);
+  assert.equal((await readCodexMcpServers(join(codexDir, 'config.toml'))).hindsight.env.HINDSIGHT_MCP_HARNESS, 'codex');
+  assert.equal(JSON.parse(await readFile(join(homeDir, '.claude.json'), 'utf8')).mcpServers.hindsight.env.HINDSIGHT_MCP_HARNESS, 'claude-code');
+  assert.equal((await readJsonMcpServers(join(agyDir, 'mcp_config.json'))).hindsight.env.HINDSIGHT_MCP_HARNESS, 'antigravity');
+  // 添加时变量可按端取不同的值：一次写入多端，各端各自的值
+  await page.getByRole('button', { name: '添加 MCP' }).click();
+  await page.locator('#ap-mcp-key').fill('multi-env');
+  await page.locator('#ap-mcp-command').fill('node');
+  await page.locator('#ap-mcp-env-key-0').fill('MODE');
+  await check('Claude Code', false);
+  await page.locator('.ap-editor').getByRole('button', { name: '按端不同' }).click();
+  const modeVal = h => page.getByRole('textbox', { name: `MODE 在 ${h} 的值` });
+  await modeVal('Codex').fill('fast');
+  await modeVal('Antigravity').fill('safe');
   await page.screenshot({ path: 'artifacts/packages-mcp-env-split.png', fullPage: true });
   await page.setViewportSize({ width: 585, height: 1000 });
   await page.screenshot({ path: 'artifacts/packages-mcp-env-split-panel.png', fullPage: true });
   await page.setViewportSize({ width: 1360, height: 1000 });
-  await page.getByRole('button', { name: /^保存并写入/ }).click();
-  await notice(/已把「hindsight」写入/);
-  assert.equal((await readCodexMcpServers(join(codexDir, 'config.toml'))).hindsight.env.HINDSIGHT_MCP_HARNESS, 'codex');
-  assert.equal(JSON.parse(await readFile(join(homeDir, '.claude.json'), 'utf8')).mcpServers.hindsight.env.HINDSIGHT_MCP_HARNESS, 'claude-code');
-  assert.equal((await readJsonMcpServers(join(agyDir, 'mcp_config.json'))).hindsight.env.HINDSIGHT_MCP_HARNESS, 'antigravity');
-  await sw(row('codegraph'), 'Codex').click();
-  await row('codegraph').locator('.ap-confirm').getByRole('button', { name: '取消' }).click();
+  await addBtn().click();
+  await notice(/已把「multi-env」写入 Codex、Antigravity/);
+  assert.equal((await readCodexMcpServers(join(codexDir, 'config.toml')))['multi-env'].env.MODE, 'fast');
+  assert.equal((await readJsonMcpServers(join(agyDir, 'mcp_config.json')))['multi-env'].env.MODE, 'safe');
   await page.screenshot({ path: 'artifacts/packages-mcp.png', fullPage: true });
   // 只看 Claude Code：没有状态格，行末「编辑」「移除」；移除前确认
   await pickOnly('Claude Code');
@@ -266,6 +314,25 @@ try {
   await page.locator('.ap-paths-btn').click();
   await page.locator('.ap-paths-list').getByText('claude plugin').waitFor();
   assert.equal(await page.getByLabel('全部', { exact: true }).isChecked(), true);
+  // 浮层不超出插件区域（宽屏与面板宽度、按钮右侧还有其他按钮时都一样）
+  const inside = async label => {
+    const ap = await page.locator('.ap').boundingBox();
+    const list = await page.locator('.ap-paths-list').boundingBox();
+    assert.ok(list.x >= ap.x - 1 && list.x + list.width <= ap.x + ap.width + 1, `${label} 下拉浮层超出页面：${JSON.stringify({ ap, list })}`);
+    const spill = await page.locator('.ap-paths-list span').evaluateAll(els => els.filter(el => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > el.closest('.ap-paths-list').getBoundingClientRect().right + 1).length);
+    assert.equal(spill, 0, `${label} 下拉里的路径应换行，不能伸出浮层`);
+  };
+  await inside('宽屏插件视图');
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: /MCP/ }).click();
+  await page.setViewportSize({ width: 585, height: 1000 });
+  await page.locator('.ap-paths-btn').click();
+  await inside('面板宽度 MCP 视图');
+  await page.screenshot({ path: 'artifacts/packages-paths-panel.png' });
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1360, height: 1000 });
+  await page.getByRole('tab', { name: /插件/ }).click();
+  await page.locator('.ap-paths-btn').click();
   await page.screenshot({ path: 'artifacts/packages-paths.png', fullPage: true });
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.ap-paths-list').isVisible(), false, 'Esc 收起');
@@ -277,6 +344,46 @@ try {
   await page.locator('.ap-matrix-group', { hasText: '内置插件' }).getByRole('button', { name: '展开' }).click();
   await row('browser').waitFor();
   await page.screenshot({ path: 'artifacts/packages-plugins.png', fullPage: true });
+
+  // 3b. Hooks：只读，按所选端分组；DSH 原生没有 hooks 机制；展开看完整命令与所在文件
+  await page.getByRole('tab', { name: /Hooks/ }).click();
+  const hookRow = page.locator('.ap-pkg-card', { hasText: 'PreToolUse' });
+  await hookRow.waitFor();
+  assert.match(await hookRow.innerText(), /Skill[\s\S]*用户配置 · echo skill-used · 超时 5s/);
+  assert.match(await page.locator('.ap-pkg-card', { hasText: 'PreInvocation' }).innerText(), /coding-agents · node agy-hook\.js/);
+  await page.getByText('没有 hooks 机制。').waitFor();
+  assert.equal(await page.locator('.ap-matrix').getByRole('switch').count(), 0, 'Hooks 只读');
+  await hookRow.getByRole('button', { name: 'PreToolUse', exact: true }).click();
+  await hookRow.locator('.ap-code').getByText('echo skill-used').waitFor();
+  await page.screenshot({ path: 'artifacts/packages-hooks.png', fullPage: true });
+  // 增删改：只有用户配置的 hook 有编辑、删除；新增一次一个端
+  const claudeSettingsFile = join(claudeDir, 'settings.json');
+  await page.getByRole('button', { name: '添加 Hook' }).click();
+  await page.locator('.ap-editor').getByRole('radio', { name: 'Claude Code' }).check();
+  await page.locator('#ap-hook-event').fill('Stop');
+  await page.locator('#ap-hook-command').fill('echo done');
+  await page.locator('#ap-hook-timeout').fill('10');
+  await page.screenshot({ path: 'artifacts/packages-hooks-form.png', fullPage: true });
+  await page.locator('.ap-editor').getByRole('button', { name: '添加到 Claude Code' }).click();
+  await notice(/已新增 Claude Code 的 Stop hook/);
+  let claudeSettings = JSON.parse(await readFile(claudeSettingsFile, 'utf8'));
+  assert.deepEqual(claudeSettings.hooks.Stop, [{ hooks: [{ type: 'command', command: 'echo done', timeout: 10 }] }]);
+  assert.equal(claudeSettings.hooks.PreToolUse[0].hooks[0].command, 'echo skill-used', '其他 hook 不动');
+  await page.getByRole('button', { name: '编辑 Stop hook：echo done' }).click();
+  await page.locator('#ap-hook-command').fill('echo bye');
+  await page.locator('.ap-editor').getByRole('button', { name: '保存', exact: true }).click();
+  await notice(/已修改 Claude Code 的 Stop hook/);
+  assert.equal(JSON.parse(await readFile(claudeSettingsFile, 'utf8')).hooks.Stop[0].hooks[0].command, 'echo bye');
+  await page.getByRole('button', { name: '删除 Stop hook：echo bye' }).click();
+  await page.locator('.ap-confirm').getByRole('button', { name: '确认删除' }).click();
+  await notice(/已删除 Claude Code 的 Stop hook/);
+  claudeSettings = JSON.parse(await readFile(claudeSettingsFile, 'utf8'));
+  assert.equal(claudeSettings.hooks.Stop, undefined);
+  assert.equal(claudeSettings.hooks.PreToolUse.length, 1);
+  await pickOnly('Claude Code');
+  assert.equal(await page.locator('.ap-pkg-card', { hasText: 'PreInvocation' }).count(), 0, '只看 Claude Code 时不列其他端');
+  assert.match(await page.getByRole('tab', { name: /Hooks/ }).innerText(), /Hooks\s*1/);
+  await pickAll();
 
   // 4. 规则：纳管本机文件（内容不变）→ 新建片段 → 开启 DSH（软链拆分）→ 预览 → 排序
   await page.getByRole('tab', { name: /规则/ }).click();
@@ -344,7 +451,7 @@ try {
 
   // 5. 窄屏 390：无横向溢出，表头隐藏、格子显示端名，菜单不出视口
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const name of [/Skills/, /MCP/, /插件/, /规则/]) {
+  for (const name of [/Skills/, /MCP/, /Hooks/, /插件/, /规则/]) {
     await page.getByRole('tab', { name }).click();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 2, `移动端出现横向溢出（${name}）：${overflow}px`);

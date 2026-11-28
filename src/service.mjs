@@ -5,6 +5,7 @@ import { defaultExecFile } from './cli.mjs';
 import { listSkills } from './skills.mjs';
 import { listMcp, mcpHarnesses, removeMcp, saveMcp } from './mcp.mjs';
 import { PLUGIN_HARNESSES, listPlugins, pluginSkillDirs } from './plugins.mjs';
+import { hooksFiles, listHooks, removeHook, saveHook } from './hooks.mjs';
 import {
   InstructionsStore,
   buildInstructionsState,
@@ -77,11 +78,13 @@ export class PackageManagerService {
 
   async state() {
     const paths = await this.currentHarnessPaths();
-    const [skills, mcp, plugins, instructions] = await Promise.all([
+    const hookFiles = hooksFiles(paths);
+    const [skills, mcp, plugins, hooks, instructions] = await Promise.all([
       pluginSkillDirs(paths).then(dirs => listSkills(paths, dirs)),
       listMcp(paths),
       // 插件由各端原生命令手工安装，这里只读取各端记录
       listPlugins(paths),
+      listHooks(paths),
       buildInstructionsState({ store: this.instructionsStore, harnessPaths: paths }),
     ]);
     return {
@@ -93,6 +96,7 @@ export class PackageManagerService {
         instructionsFile: paths[id].instructionsFile,
         supportsMcp: mcpHarnesses(paths).includes(id),
         supportsPlugins: PLUGIN_HARNESSES.includes(id),
+        hooksFile: hookFiles[id],
         // 各端插件 CLI 的命令名，提示用户手工安装时用哪个命令；Antigravity 固定为 agy
         command: paths[id].command ?? (id === 'antigravity' ? 'agy' : ''),
       })),
@@ -110,6 +114,7 @@ export class PackageManagerService {
         })),
       },
       plugins,
+      hooks,
       instructions,
     };
   }
@@ -137,8 +142,21 @@ export class PackageManagerService {
 
       case 'mcp.save': {
         try {
-          const { steps } = await saveMcp({ harnessPaths: await currentPaths(), key: input.key, spec: input.spec, specs: input.specs, harnesses: input.harnesses });
+          const { steps } = await saveMcp({ harnessPaths: await currentPaths(), key: input.key, spec: input.spec, specs: input.specs, harnesses: input.harnesses, mode: input.mode === 'edit' ? 'edit' : 'add' });
           return done(`已把「${input.key}」写入 ${steps.map(step => label(step.harness)).join('、')}`, steps);
+        } catch (error) {
+          throw new HttpError(400, error.message);
+        }
+      }
+
+      case 'hook.save':
+      case 'hook.remove': {
+        const harness = harnessOf(input.harness);
+        try {
+          const { detail } = input.type === 'hook.save'
+            ? await saveHook({ harnessPaths: await currentPaths(), harness, group: input.group, ref: input.ref, expect: input.expect, hook: input.hook })
+            : await removeHook({ harnessPaths: await currentPaths(), harness, ref: input.ref, expect: input.expect });
+          return done(detail, [{ harness, status: 'ok', detail }]);
         } catch (error) {
           throw new HttpError(400, error.message);
         }

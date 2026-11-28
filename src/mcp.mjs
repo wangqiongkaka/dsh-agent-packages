@@ -100,14 +100,21 @@ function normalizeSpec(spec) {
   };
 }
 
-// 手工添加 / 编辑：写入所选端，保留各端原有的未建模字段；未选的端不动。
-// specs（可选）按端给出各自的定义，用于同一变量在各端取不同的值；没给的端用 spec
-export async function saveMcp({ harnessPaths, key, spec, specs = {}, harnesses }) {
+// 手工添加 / 编辑，页面不做跨端同步：
+// add：写入所选的多端，key 在其中任一端已存在就拒绝（避免覆盖）；specs 可按端给出各自的定义（同一变量各端取不同的值）
+// edit：只改一个已有该 key 的端，保留该端原有的未建模字段
+export async function saveMcp({ harnessPaths, key, spec, specs = {}, harnesses, mode = 'add' }) {
   if (!MCP_KEY_RE.test(String(key ?? ''))) throw new Error('MCP key 只能包含字母、数字、点、下划线、@ 和短横线，且以字母或数字开头');
   const targets = (harnesses ?? []).filter(h => harnessPaths[h]?.mcpFile);
   if (!targets.length) throw new Error('至少选择一个可写入 MCP 的端');
   const { rows } = await listMcp(harnessPaths);
   const row = rows.find(item => item.key === key);
+  if (mode === 'edit') {
+    if (targets.length !== 1 || !row?.harnesses[targets[0]]) throw new Error('编辑只能修改一个已有该 MCP 的端');
+  } else {
+    const taken = targets.filter(h => row?.harnesses[h]);
+    if (taken.length) throw new Error(`「${key}」在 ${taken.map(h => HARNESS_META[h]?.label ?? h).join('、')} 已存在，请用编辑修改`);
+  }
   const steps = [];
   for (const harnessId of targets) {
     const normalized = normalizeSpec(specs?.[harnessId] ?? spec);
