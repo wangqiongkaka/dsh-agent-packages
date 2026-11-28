@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { ENDPOINT, HARNESS_IDS, HEADER_KEY, PLUGIN_ID } from './shared.mjs';
-import { ConfirmBar, FilterChips, IconButton, LogPanel } from './client-ui.jsx';
-import { SkillsView, skillGroups } from './client-skills.jsx';
-import { McpView, mcpGroups, newMcpForm } from './client-mcp.jsx';
+import { ConfirmBar, IconButton, LogPanel } from './client-ui.jsx';
+import { SkillsView } from './client-skills.jsx';
+import { McpView, newMcpForm } from './client-mcp.jsx';
 import { PluginsView } from './client-plugins.jsx';
 import { RulesView } from './client-rules.jsx';
 import styles from './client.css';
@@ -44,15 +44,17 @@ async function apiRequest(input, key) {
   return data;
 }
 
+// 数量按所选的端统计：任一所选端有该条目就算
+const inPicked = picked => row => picked.some(h => row.harnesses[h]);
 const TABS = [
-  { id: 'skills', label: 'Skills', count: s => s.skills.rows.length, attention: s => skillGroups(s).attn.length },
-  { id: 'mcp', label: 'MCP', count: s => s.mcp.rows.length, attention: s => mcpGroups(s).attn.length },
-  { id: 'plugins', label: '插件', count: s => s.plugins.plugins.filter(p => !p.builtin).length, attention: () => 0 },
+  { id: 'skills', label: 'Skills', count: (s, p) => s.skills.rows.filter(inPicked(p)).length, attention: () => 0 },
+  { id: 'mcp', label: 'MCP', count: (s, p) => s.mcp.rows.filter(inPicked(p)).length, attention: () => 0 },
+  { id: 'plugins', label: '插件', count: (s, p) => s.plugins.plugins.filter(row => !row.builtin && inPicked(p)(row)).length, attention: () => 0 },
   { id: 'rules', label: '规则', count: s => s.instructions.snippets.length, attention: s => HARNESS_IDS.filter(h => ['modified', 'missing', 'symlink'].includes(s.instructions.harnesses[h].status)).length },
 ];
 
-// 「本机路径」下拉：本视图读写的各端目录、配置文件或命令；点页面别处或按 Esc 收起
-function PathsMenu({ items }) {
+// 工具栏下拉：原生 <details>，点页面别处或按 Esc 收起
+function Dropdown({ label, title, children }) {
   const ref = useRef(null);
   useEffect(() => {
     const close = event => {
@@ -67,7 +69,16 @@ function PathsMenu({ items }) {
   }, []);
   return (
     <details ref={ref} className="ap-paths">
-      <summary className="ap-paths-btn">本机路径</summary>
+      <summary className="ap-paths-btn" title={title}>{label}</summary>
+      {children}
+    </details>
+  );
+}
+
+// 规则视图：只列各端指令文件与片段存储位置
+function PathsMenu({ items }) {
+  return (
+    <Dropdown label="本机路径">
       <ul className="ap-paths-list" aria-label="本机路径">
         {items.map(item => (
           <li key={item.key}>
@@ -76,8 +87,53 @@ function PathsMenu({ items }) {
           </li>
         ))}
       </ul>
-    </details>
+    </Dropdown>
   );
+}
+
+// Skills / MCP / 插件：选择查看哪些端。点端名只看该端，勾选框加入对比；至少保留一个端
+function HarnessPicker({ items, picked, onChange }) {
+  const all = picked.length === HARNESS_IDS.length;
+  const label = all ? '全部端' : picked.length === 1 ? items.find(item => item.key === picked[0])?.title : `${picked.length} 端对比`;
+  const toggle = id => {
+    const next = HARNESS_IDS.filter(h => (h === id ? !picked.includes(h) : picked.includes(h)));
+    if (next.length) onChange(next);
+  };
+  return (
+    <Dropdown label={label} title="选择要查看的端">
+      <ul className="ap-paths-list ap-pick-list" aria-label="选择要查看的端">
+        <li>
+          <label className="ap-pick">
+            <input type="checkbox" checked={all} onChange={() => onChange(all ? [DEFAULT_PICK] : [...HARNESS_IDS])} />
+            <b>全部</b>
+          </label>
+        </li>
+        {items.map(item => {
+          const checked = picked.includes(item.key);
+          return (
+            <li key={item.key} className={checked ? 'is-picked' : ''}>
+              <input type="checkbox" aria-label={`对比 ${item.title}`} checked={checked} disabled={checked && picked.length === 1} onChange={() => toggle(item.key)} />
+              <button type="button" className="ap-pick-only" title={`只看 ${item.title}`} onClick={() => onChange([item.key])}>
+                <b>{item.title}</b>
+                <span className={item.mono ? 'ap-mono' : ''}>{item.value}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </Dropdown>
+  );
+}
+
+const DEFAULT_PICK = 'claude-code';
+const PICK_KEY = 'dsh-agent-packages:harnesses';
+function loadPicked() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PICK_KEY));
+    const ids = Array.isArray(saved) ? HARNESS_IDS.filter(h => saved.includes(h)) : [];
+    if (ids.length) return ids;
+  } catch { /* 存储不可用时用默认 */ }
+  return [DEFAULT_PICK];
 }
 
 // 本视图读写的各端目录、配置文件或命令
@@ -108,10 +164,15 @@ export function PackagesPage() {
   const [log, setLog] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [expanded, setExpanded] = useState({});
-  const [filter, setFilter] = useState('all');
+  // 所选的端记在本机浏览器里，下次打开沿用
+  const [picked, setPicked] = useState(loadPicked);
   const [mcpForm, setMcpForm] = useState(null);
   const [ruleDrafts, setRuleDrafts] = useState({});
   const [reloadTick, setReloadTick] = useState(0);
+
+  useEffect(() => {
+    try { localStorage.setItem(PICK_KEY, JSON.stringify(picked)); } catch { /* 存储不可用时只在本次生效 */ }
+  }, [picked]);
 
   // 成功提示 3 秒后自动消失；失败或需要核对的警示提示保留到手动关闭
   useEffect(() => {
@@ -190,7 +251,6 @@ export function PackagesPage() {
     setNotice('');
     setError('');
     setConfirm(null);
-    setFilter('all');
   }
 
   const ctx = {
@@ -198,7 +258,7 @@ export function PackagesPage() {
     busy,
     pendingKey,
     search,
-    filter,
+    picked,
     log: log?.tab === tab ? log : null,
     refresh,
     run,
@@ -225,12 +285,6 @@ export function PackagesPage() {
 
   const rulesDirty = Object.keys(ruleDrafts).length > 0;
 
-  const filterOptions = state && tab === 'skills'
-    ? (() => { const g = skillGroups(state); return [['all', '全部', state.skills.rows.length], ['attn', '需处理', g.attn.length], ['settled', '4 端一致', g.settled.length]]; })()
-    : state && tab === 'mcp'
-      ? (() => { const g = mcpGroups(state); return [['all', '全部', state.mcp.rows.length], ['attn', '需处理', g.attn.length], ['settled', `${g.writable.length} 端一致`, g.settled.length]]; })()
-      : null;
-
   return (
     <main className="ap" aria-label="Skills、MCP、插件与规则统一管理">
       <style>{styles}</style>
@@ -243,7 +297,7 @@ export function PackagesPage() {
               return (
                 <button key={item.id} type="button" role="tab" className="ap-tab" aria-selected={tab === item.id} onClick={() => switchTab(item.id)}>
                   {item.label}
-                  <span className="ap-tab-count">{item.count(state)}</span>
+                  <span className="ap-tab-count">{item.count(state, picked)}</span>
                   {attention > 0 && (
                     <span className="ap-tab-attn" title={item.id === 'rules' ? `${attention} 端待同步` : `${attention} 项需处理`}>
                       {attention}<span className="ap-tab-attn-text">{item.id === 'rules' ? ' 待同步' : ' 需处理'}</span>
@@ -281,22 +335,14 @@ export function PackagesPage() {
               </div>
             )}
             <div className="ap-actions ap-toolbar-actions">
-              <PathsMenu items={harnessStrip(state, tab)} />
+              {tab === 'rules' ? <PathsMenu items={harnessStrip(state, tab)} /> : <HarnessPicker items={harnessStrip(state, tab)} picked={picked} onChange={setPicked} />}
               {tab !== 'rules' && <Button variant="outline" disabled={busy} title="重新读取 4 端本机配置" onClick={() => void refresh()}>刷新</Button>}
-              {tab === 'mcp' && <Button variant="primary" disabled={busy || Boolean(mcpForm)} onClick={() => setMcpForm(newMcpForm(state))}>添加 MCP</Button>}
+              {tab === 'mcp' && <Button variant="primary" disabled={busy || Boolean(mcpForm)} onClick={() => setMcpForm(newMcpForm(state, picked))}>添加 MCP</Button>}
               {tab === 'rules' && (
                 <Button variant="primary" disabled={busy || Boolean(ruleDrafts.__new__)} onClick={() => setRuleDrafts(prev => ({ ...prev, __new__: { title: '', content: '' } }))}>新建片段</Button>
               )}
             </div>
           </div>
-          {filterOptions && (
-            <FilterChips
-              value={filter}
-              onChange={setFilter}
-              options={filterOptions.filter(([id, , count]) => id === 'all' || id === filter || count > 0).map(([id, label, count]) => ({ id, label, count }))}
-            />
-          )}
-
           {tab === 'skills' && <SkillsView ctx={ctx} />}
           {tab === 'mcp' && <McpView ctx={ctx} form={mcpForm} setForm={setMcpForm} />}
           {tab === 'plugins' && <PluginsView ctx={ctx} />}

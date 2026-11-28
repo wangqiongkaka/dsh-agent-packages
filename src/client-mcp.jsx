@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { isPlainObject } from './shared.mjs';
 import { renderMcpForHarness } from './mcp-render.mjs';
@@ -16,13 +16,6 @@ function specSummary(spec) {
 
 // 与服务端一致性判断同口径：比较变量名，不比较变量值
 const specShape = spec => (spec ? JSON.stringify({ ...spec, env: Object.keys(spec.env).sort() }) : 'null');
-
-// 分组：只在部分可写端、或各端配置不同的排在前面
-export function mcpGroups(state, rows = state.mcp.rows) {
-  const writable = state.harnesses.filter(h => h.supportsMcp).map(h => h.id);
-  const attn = rows.filter(row => !row.consistent || writable.some(h => !row.harnesses[h]));
-  return { attn, settled: rows.filter(row => !attn.includes(row)), writable };
-}
 
 // 某变量在某端的值：具体值、''（引用宿主机变量）或 undefined（该端没有这个变量）
 const envValue = (spec, key) => (key in spec.env ? spec.env[key] : spec.envRefs.includes(key) ? '' : undefined);
@@ -256,8 +249,8 @@ const FIELDS = [
   ['其他字段', item => Object.entries(item.extras ?? {}).map(([k, v]) => (['boolean', 'number'].includes(typeof v) ? `${k}: ${v}` : k)).join('、')],
 ];
 
-function McpDiff({ row, id }) {
-  const present = HARNESS_IDS.filter(h => row.harnesses[h]);
+function McpDiff({ row, id, picked }) {
+  const present = picked.filter(h => row.harnesses[h]);
   const rows = FIELDS.map(([name, show, compare = show]) => {
     const values = present.map(h => show(row.harnesses[h]) || '—');
     const differs = new Set(present.map(h => compare(row.harnesses[h]))).size > 1;
@@ -272,43 +265,37 @@ function McpDiff({ row, id }) {
             <tr key={item.name} className={item.differs ? 'is-diff' : ''}>
               <th scope="row">{item.name}{item.differs && <span className="ap-sr-only">（各端不同）</span>}</th>
               {item.values.map((value, index) => (
-                <td key={present[index]}>
-                  <span className="ap-mono">
-                    {value}{item.differs && item.name === '环境变量' && value !== '—' ? '（值不同）' : ''}
-                  </span>
-                </td>
+                <td key={present[index]}><span className="ap-mono">{value}</span></td>
               ))}
             </tr>
           ))}
         </tbody>
       </table>
-      {present.length > 1 && <p className="ap-help">高亮的字段各端不同。</p>}
     </div>
   );
 }
 
 export function McpView({ ctx, form, setForm }) {
-  const { state, busy, pendingKey, search, filter, run, ask, confirmFor, expanded, toggleExpanded } = ctx;
+  const { state, busy, pendingKey, search, picked, run, ask, confirmFor, expanded, toggleExpanded } = ctx;
   const needle = search.trim().toLowerCase();
-  const rows = state.mcp.rows.filter(row => !needle || row.key.toLowerCase().includes(needle));
-  const { attn, settled, writable } = mcpGroups(state, rows);
-  const writableSet = new Set(writable);
-  const errors = Object.entries(state.mcp.errors ?? {});
-  const show = id => filter === 'all' || filter === id;
-  const settledOpen = Boolean(expanded['mcp:settled']) || Boolean(needle) || filter === 'settled';
+  const multi = picked.length > 1;
+  const rows = state.mcp.rows.filter(row => picked.some(h => row.harnesses[h]) && (!needle || row.key.toLowerCase().includes(needle)));
+  const writableSet = new Set(state.harnesses.filter(h => h.supportsMcp).map(h => h.id));
+  const errors = Object.entries(state.mcp.errors ?? {}).filter(([h]) => picked.includes(h));
 
-  // 格子只能删除：页面不做跨端同步，写入其他端用「编辑」
+  // 移除：从某端配置删掉这个 key；页面不做跨端同步，写入其他端用「编辑」
   const remove = (row, harness) => {
     const exec = () => run({ type: 'mcp.remove', key: row.key, harness }, `mcp:${row.key}:${harness}`);
     ask(`mcp:${row.key}`, `将从 ${harnessLabel(harness)} 的 MCP 配置移除「${row.key}」，其他条目不受影响。`, '确认移除', exec);
   };
 
   const openEdit = row => {
+    // 底稿优先取所选端里的配置；各端配置不同时默认只写回底稿所在的端，避免一次编辑抹平各端有意保留的差异
     const present = HARNESS_IDS.filter(h => row.harnesses[h]);
-    // 各端配置不同时默认只写回底稿所在的端，避免一次编辑抹平各端有意保留的差异
+    const base = picked.find(h => row.harnesses[h]) ?? present[0];
     setForm({
       editing: true,
-      initial: draftFromSpec(row.key, row.harnesses[present[0]].spec, row.consistent ? present : [present[0]], { baseHarness: present[0], inconsistent: !row.consistent, row }),
+      initial: draftFromSpec(row.key, row.harnesses[base].spec, row.consistent ? present : [base], { baseHarness: base, inconsistent: !row.consistent, row }),
     });
   };
 
@@ -317,44 +304,50 @@ export function McpView({ ctx, form, setForm }) {
       return <McpForm key={`edit:${row.key}`} ctx={ctx} initial={form.initial} editing onClose={() => setForm(null)} />;
     }
     const open = Boolean(expanded[`mcp:${row.key}`]);
-    const first = Object.values(row.harnesses)[0]?.spec;
+    const first = row.harnesses[picked.find(h => row.harnesses[h])]?.spec;
+    const only = picked[0];
     return (
       <article key={row.key} className="ap-matrix-row ap-pkg-card">
         <div className="ap-row-main">
           <div className="ap-pkg-title-row">
             <RowToggle open={open} title={row.key} controls={`ap-mcp-${row.key}`} mono onClick={() => toggleExpanded(`mcp:${row.key}`)} />
-            {!row.consistent && <span className="ap-badge ap-badge-kind" title="各端的命令、参数或环境变量不同">各端配置不同</span>}
           </div>
           <RowMeta indent>{`${first?.transport === 'http' ? 'HTTP' : 'Stdio'} · ${specSummary(first)}`}</RowMeta>
         </div>
-        <ToggleCells
-          ariaLabel={`${row.key} 各端情况`}
-          disabled={busy}
-          cells={HARNESS_IDS.map(h => ({
-            harnessId: h,
-            on: Boolean(row.harnesses[h]),
-            status: row.harnesses[h] ? 'installed' : 'none',
-            label: `${harnessLabel(h)}：${row.harnesses[h] ? specSummary(row.harnesses[h].spec) : writableSet.has(h) ? `没有，要写入该端请用「编辑」` : '没有'}`,
-            hint: '点击移除',
-            inert: writableSet.has(h) && !row.harnesses[h],
-            disabledReason: writableSet.has(h) ? '' : `${harnessLabel(h)} 没有可写入的 MCP 配置文件`,
-            busy: pendingKey === `mcp:${row.key}:${h}`,
-            onToggle: () => remove(row, h),
-          }))}
-        />
+        {multi ? (
+          <ToggleCells
+            ariaLabel={`${row.key} 各端情况`}
+            disabled={busy}
+            cells={picked.map(h => ({
+              harnessId: h,
+              on: Boolean(row.harnesses[h]),
+              status: row.harnesses[h] ? 'installed' : 'none',
+              label: `${harnessLabel(h)}：${row.harnesses[h] ? specSummary(row.harnesses[h].spec) : writableSet.has(h) ? '没有，要写入该端请用「编辑」' : '没有'}`,
+              hint: '点击移除',
+              inert: writableSet.has(h) && !row.harnesses[h],
+              disabledReason: writableSet.has(h) ? '' : `${harnessLabel(h)} 没有可写入的 MCP 配置文件`,
+              busy: pendingKey === `mcp:${row.key}:${h}`,
+              onToggle: () => remove(row, h),
+            }))}
+          />
+        ) : <span />}
         <div className="ap-pkg-actions">
           <IconButton icon="edit" label={`编辑 ${row.key}`} disabled={busy} onClick={() => openEdit(row)} />
+          {!multi && (
+            <IconButton
+              icon="trash"
+              label={`从 ${harnessLabel(only)} 移除 ${row.key}`}
+              className={`is-danger ${pendingKey === `mcp:${row.key}:${only}` ? 'is-busy' : ''}`.trim()}
+              disabled={busy}
+              onClick={() => remove(row, only)}
+            />
+          )}
         </div>
         {confirmFor(`mcp:${row.key}`)}
-        {open && <McpDiff row={row} id={`ap-mcp-${row.key}`} />}
+        {open && <McpDiff row={row} id={`ap-mcp-${row.key}`} picked={picked} />}
       </article>
     );
   };
-
-  const groups = [
-    show('attn') && attn.length > 0 && { id: 'attn', title: '需处理', note: '只在部分端，或各端配置不同', rows: attn },
-    show('settled') && settled.length > 0 && { id: 'settled', title: `${writable.length} 端一致`, note: '可写入的各端配置相同', rows: settled, collapsible: !needle && filter !== 'settled' },
-  ].filter(Boolean);
 
   return (
     <>
@@ -364,31 +357,23 @@ export function McpView({ ctx, form, setForm }) {
           {errors.map(([h, message]) => <li key={h}><span><span className="ap-badge ap-badge-err" style={{ marginRight: 8 }}>{harnessLabel(h)}</span>{message}</span></li>)}
         </ul>
       )}
-      {groups.length ? (
-        <div className="ap-list ap-matrix ap-matrix-act">
-          {groups.map((group, index) => (
-            <Fragment key={group.id}>
-              <MatrixGroup title={group.title} count={group.rows.length} labels={index === 0}>
-                <span className="ap-group-note">{group.note}</span>
-                {group.collapsible && (
-                  <button type="button" className="ap-link-btn" aria-expanded={settledOpen} onClick={() => toggleExpanded('mcp:settled')}>
-                    {settledOpen ? '收起' : '展开'}
-                  </button>
-                )}
-              </MatrixGroup>
-              {(group.id !== 'settled' || settledOpen) && group.rows.map(renderRow)}
-            </Fragment>
-          ))}
+      {rows.length ? (
+        <div className={`ap-list ap-matrix ap-matrix-act ${multi ? '' : 'is-two'}`.trim()}>
+          <MatrixGroup title="MCP" count={rows.length} labels={multi} harnesses={picked} />
+          {rows.map(renderRow)}
         </div>
       ) : (
         <div className="ap-empty">
-          <p>{needle || filter !== 'all' ? '没有符合条件的 MCP。' : '3 端的 MCP 配置里还没有 Server。手工添加一个，或在各端装好后刷新。'}</p>
+          <p>{needle ? '没有符合条件的 MCP。' : picked.some(h => writableSet.has(h)) ? `${picked.map(harnessLabel).join('、')} 还没有 MCP。` : `${picked.map(harnessLabel).join('、')} 没有 MCP 配置文件。`}</p>
         </div>
       )}
     </>
   );
 }
 
-export function newMcpForm(state) {
-  return { editing: false, initial: draftFromSpec('', null, state.harnesses.filter(h => h.supportsMcp).map(h => h.id)) };
+// 新增时默认写入所选的可写端；所选端都不可写时退回全部可写端
+export function newMcpForm(state, picked = []) {
+  const writable = state.harnesses.filter(h => h.supportsMcp).map(h => h.id);
+  const targets = writable.filter(h => picked.includes(h));
+  return { editing: false, initial: draftFromSpec('', null, targets.length ? targets : writable) };
 }

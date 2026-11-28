@@ -72,6 +72,7 @@ try {
   // —— 插件（各端手工安装，页面只读）：Claude 装了 tidy@tools，Antigravity 装了同名 tidy，Codex 装了内置的 browser
   const tidyDir = join(claudeDir, 'plugins', 'cache', 'tools', 'tidy', '1.0.0');
   await mkdir(tidyDir, { recursive: true });
+  await makeSkill(join(tidyDir, 'skills'), 'tidy-helper');
   await writeFile(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'tidy@tools': [{ scope: 'user', version: '1.0.0', installPath: tidyDir }] } }));
   await mkdir(join(agyDir, 'plugins', 'tidy'), { recursive: true });
   await writeFile(join(agyDir, 'plugins', 'tidy', 'plugin.json'), '{"name":"tidy","version":"1.0.1"}');
@@ -118,6 +119,17 @@ try {
   const exists = async p => { try { await lstat(p); return true; } catch { return false; } };
   const row = (text, extra = '') => page.locator(`.ap-pkg-card${extra}`, { hasText: text }).first();
   const notice = re => page.locator('.ap-banner-notice', { hasText: re }).waitFor();
+  // 端选择下拉：选「全部」对比 4 端，或只看某一端
+  const pickAll = async () => {
+    await page.locator('.ap-paths-btn').click();
+    await page.getByLabel('全部', { exact: true }).check();
+    await page.keyboard.press('Escape');
+  };
+  const pickOnly = async name => {
+    await page.locator('.ap-paths-btn').click();
+    await page.locator('.ap-pick-only', { hasText: name }).click();
+    await page.keyboard.press('Escape');
+  };
   const sw = (locator, harness) => locator.getByRole('switch', { name: new RegExp(`^${harness}：`) }).first();
 
   await page.goto(url);
@@ -126,23 +138,25 @@ try {
   assert.deepEqual(tabNames.map(t => t.replace(/\d+|需处理|待同步/g, '').trim()), ['Skills', 'MCP', '插件', '规则']);
   assert.equal(await page.getByRole('button', { name: /添加包|解析仓库|检查更新/ }).count(), 0, '不再有清单、解析与版本检查入口');
 
-  // 1. Skills：只读；部分端 / 不一致的排前面，4 端一致的折叠
+  // 1. Skills：默认只看 Claude Code，只列该端有的、不显示状态格；没有分组、筛选与一致性徽章
   await row('notes').waitFor();
-  assert.match(await page.locator('.ap-matrix-group').first().innerText(), /需处理\s*3/);
-  assert.equal(await page.locator('.ap-pkg-card', { hasText: 'shared-a' }).count(), 0, '4 端一致的默认折叠');
+  assert.equal(await page.locator('.ap-paths-btn').innerText(), 'Claude Code');
+  assert.equal(await page.locator('.ap-pkg-card', { hasText: 'other' }).count(), 0, '只列所选端有的 Skill');
+  assert.equal(await page.locator('.ap-matrix .ap-cells').count(), 0, '单端不显示状态格');
+  assert.match(await row('tidy-helper').innerText(), /插件 tidy/);
+  assert.equal(await page.getByRole('group', { name: '筛选' }).count(), 0);
+  assert.equal(await page.getByText(/需处理|端一致|各端内容不同|各端配置不同/).count(), 0, '去掉分组与一致性说明');
+  await page.screenshot({ path: 'artifacts/packages-desktop.png', fullPage: true });
+  // 选「全部」：对比 4 端，格子只读
+  await pickAll();
+  assert.equal(await page.locator('.ap-paths-btn').innerText(), '全部端');
+  await row('other').waitFor();
+  await row('shared-a').waitFor();
   assert.match(await row('stale').innerText(), /失效软链/);
   assert.equal(await page.locator('.ap-matrix').getByRole('switch').count(), 0, 'Skills 格子只读，不能同步或删除');
   assert.equal(await row('notes').getByRole('img', { name: /^Claude Code：实体目录 / }).count(), 1);
   assert.equal(await row('notes').getByRole('img', { name: 'Codex：没有' }).count(), 1);
-  assert.equal(await page.getByRole('group', { name: '筛选' }).getByRole('button', { name: /由插件提供/ }).count(), 0, '不再区分插件提供');
-  // 筛选：只看需处理，4 端一致的组隐藏
-  await page.getByRole('group', { name: '筛选' }).getByRole('button', { name: /需处理/ }).click();
-  assert.equal(await page.locator('.ap-matrix-group', { hasText: '4 端一致' }).count(), 0);
-  await page.getByRole('group', { name: '筛选' }).getByRole('button', { name: /全部/ }).click();
-  await page.screenshot({ path: 'artifacts/packages-desktop.png', fullPage: true });
-  // 展开 4 端一致组
-  await page.locator('.ap-matrix-group', { hasText: '4 端一致' }).getByRole('button', { name: '展开' }).click();
-  await row('shared-a').waitFor();
+  assert.equal(await row('tidy-helper').getByRole('img', { name: /^Claude Code：插件 tidy · / }).count(), 1);
   await page.screenshot({ path: 'artifacts/packages-skills.png', fullPage: true });
 
   // 2. MCP：添加 / 编辑写入所选端、跨格式翻译、格子只能移除、DSH 不可用
@@ -187,7 +201,6 @@ try {
   assert.equal(claudeJson.theme, 'dark');
   assert.equal(claudeJson.mcpServers.playwright.alwaysLoad, true);
   assert.deepEqual(claudeJson.mcpServers.playwright.args, ['@playwright/mcp@latest', '--headless']);
-  assert.match(await row('playwright').innerText(), /各端配置不同/);
   // 展开：逐字段对比，参数一行高亮
   await row('playwright').getByRole('button', { name: 'playwright', exact: true }).click();
   assert.match(await row('playwright').locator('.ap-diff tr.is-diff').first().innerText(), /参数/);
@@ -203,7 +216,6 @@ try {
   await page.locator('.ap-confirm').screenshot({ path: 'artifacts/packages-confirm.png' });
   await row('codegraph').locator('.ap-confirm').getByRole('button', { name: '取消' }).click();
   // 按端不同的变量：只是值不同不算不一致；编辑时按端填入、全部勾选；新端单独填值，已有端保持各自的值
-  assert.doesNotMatch(await row('hindsight').innerText(), /各端配置不同/);
   await page.getByRole('button', { name: '编辑 hindsight' }).click();
   const hsVal = h => page.getByRole('textbox', { name: `HINDSIGHT_MCP_HARNESS 在 ${h} 的值` });
   assert.equal(await hsVal('Codex').inputValue(), 'codex');
@@ -222,9 +234,24 @@ try {
   await sw(row('codegraph'), 'Codex').click();
   await row('codegraph').locator('.ap-confirm').getByRole('button', { name: '取消' }).click();
   await page.screenshot({ path: 'artifacts/packages-mcp.png', fullPage: true });
+  // 只看 Claude Code：没有状态格，行末「编辑」「移除」；移除前确认
+  await pickOnly('Claude Code');
+  assert.equal(await page.locator('.ap-matrix .ap-cells').count(), 0);
+  assert.equal(await page.locator('.ap-pkg-card', { hasText: 'codegraph' }).count(), 0, '只列 Claude Code 有的 MCP');
+  await page.getByRole('button', { name: '从 Claude Code 移除 playwright' }).click();
+  await row('playwright').locator('.ap-confirm p').getByText(/将从 Claude Code 的 MCP 配置移除「playwright」/).waitFor();
+  await page.screenshot({ path: 'artifacts/packages-mcp-single.png', fullPage: true });
+  await row('playwright').locator('.ap-confirm').getByRole('button', { name: '取消' }).click();
+  await pickAll();
 
   // 3. 插件：只读，状态格展示各端安装情况；没有开关、市场分组和「添加市场」
   await page.getByRole('tab', { name: /插件/ }).click();
+  // 单端：行下方只写该端版本；DSH 原生没有插件机制
+  await pickOnly('Antigravity');
+  assert.equal(await row('tidy').locator('.ap-row-meta').innerText(), '1.0.1');
+  await pickOnly('DSH 原生');
+  await page.getByText('DSH 原生 没有插件机制。').waitFor();
+  await pickAll();
   const tidy = row('tidy');
   await tidy.waitFor();
   assert.match(await tidy.innerText(), /Claude Code 1\.0\.0 · Antigravity 1\.0\.1/);
@@ -238,6 +265,7 @@ try {
   assert.equal(await page.locator('.ap-paths-list').isVisible(), false);
   await page.locator('.ap-paths-btn').click();
   await page.locator('.ap-paths-list').getByText('claude plugin').waitFor();
+  assert.equal(await page.getByLabel('全部', { exact: true }).isChecked(), true);
   await page.screenshot({ path: 'artifacts/packages-paths.png', fullPage: true });
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.ap-paths-list').isVisible(), false, 'Esc 收起');

@@ -4,7 +4,7 @@ import { MODELED_KEYS } from './mcp-render.mjs';
 import { defaultExecFile } from './cli.mjs';
 import { listSkills } from './skills.mjs';
 import { listMcp, mcpHarnesses, removeMcp, saveMcp } from './mcp.mjs';
-import { PLUGIN_HARNESSES, listPlugins } from './plugins.mjs';
+import { PLUGIN_HARNESSES, listPlugins, pluginSkillDirs } from './plugins.mjs';
 import {
   InstructionsStore,
   buildInstructionsState,
@@ -28,6 +28,7 @@ function serializeSkills({ rows, errors }) {
         isSymlink: item.isSymlink,
         real: item.real,
         broken: item.broken,
+        plugin: item.plugin ?? '',
       }])),
     })),
   };
@@ -77,7 +78,7 @@ export class PackageManagerService {
   async state() {
     const paths = await this.currentHarnessPaths();
     const [skills, mcp, plugins, instructions] = await Promise.all([
-      listSkills(paths),
+      pluginSkillDirs(paths).then(dirs => listSkills(paths, dirs)),
       listMcp(paths),
       // 插件由各端原生命令手工安装，这里只读取各端记录
       listPlugins(paths),

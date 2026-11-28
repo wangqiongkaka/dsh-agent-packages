@@ -155,6 +155,38 @@ test('插件：只读展示各端已装插件，按「名称@市场」合并；�
   }
 });
 
+test('Skills：一并列出各端已启用插件自带的 Skill，按名称合并；停用的插件不列；Skills 目录里的同名项优先', async t => {
+  const { homeDir, service } = await setup(t, 'ap-plugin-skills-');
+  const claudeDir = join(homeDir, '.claude');
+  await seedPlugins(homeDir, claudeDir);
+  // Claude 的 tidy 与 Antigravity 的 tidy 都带 tidy-helper；Claude 另装了停用的 off@tools
+  const tidyDir = join(claudeDir, 'plugins', 'cache', 'tools', 'tidy', '1.0.0');
+  await makeSkill(join(tidyDir, 'skills'), 'tidy-helper');
+  await makeSkill(join(homeDir, '.gemini', 'config', 'plugins', 'tidy', 'skills'), 'tidy-helper');
+  const offDir = join(claudeDir, 'plugins', 'cache', 'tools', 'off', '1.0.0');
+  await makeSkill(join(offDir, 'skills'), 'off-skill');
+  const installed = JSON.parse(await readFile(join(claudeDir, 'plugins', 'installed_plugins.json'), 'utf8'));
+  installed.plugins['off@tools'] = [{ scope: 'user', version: '1.0.0', installPath: offDir }];
+  await writeFile(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify(installed));
+  await writeFile(join(claudeDir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'tidy@tools': true, 'off@tools': false } }));
+  // Codex 停用的插件、agy 停用的插件也不列
+  const codexOff = join(homeDir, '.codex', 'plugins', 'cache', 'tools', 'quiet', '2.0.0');
+  await makeSkill(join(codexOff, 'skills'), 'quiet-skill');
+  await writeFile(join(homeDir, '.codex', 'config.toml'), `${await readFile(join(homeDir, '.codex', 'config.toml'), 'utf8')}\n[plugins."quiet@tools"]\nenabled = false\n`);
+  await makeSkill(join(homeDir, '.gemini', 'config', 'plugins', 'muted', 'skills'), 'muted-skill');
+  await writeFile(join(homeDir, '.gemini', 'config', 'config.json'), JSON.stringify({ plugins: { muted: { enabled: false } } }));
+  // Codex 的 Skills 目录里也有一个同名 tidy-helper：以目录为准
+  await makeSkill(join(homeDir, '.codex', 'skills'), 'tidy-helper');
+
+  const rows = (await service.state()).skills.rows;
+  assert.deepEqual(rows.map(r => r.name), ['tidy-helper']);
+  const helper = rows[0];
+  assert.equal(helper.harnesses['claude-code'].plugin, 'tidy');
+  assert.equal(helper.harnesses.antigravity.plugin, 'tidy');
+  assert.equal(helper.harnesses.codex.plugin, '', 'Skills 目录里的同名项优先');
+  assert.equal(helper.harnesses['claude-code'].path, join(tidyDir, 'skills', 'tidy-helper'));
+});
+
 test('Claude Code 命令配置为 reclaude：按其账号配置目录读写，插件记录也从该目录读取', async t => {
   const base = await mkdtemp(join(tmpdir(), 'ap-reclaude-'));
   t.after(() => rm(base, { recursive: true, force: true }));

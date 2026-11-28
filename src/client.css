@@ -150,6 +150,27 @@
 .ap-paths-list li + li { border-top: 1px solid var(--ap-row-line); border-radius: 0; }
 .ap-paths-list b { font-size: 12px; font-weight: 600; }
 .ap-paths-list span { font-size: 11.5px; color: var(--ap-muted); overflow-wrap: anywhere; }
+/* 端选择：勾选框加入对比，点端名只看该端 */
+.ap-pick-list li { flex-direction: row; align-items: flex-start; gap: 8px; }
+.ap-pick-list input { margin: 3px 0 0; accent-color: var(--ap-accent); }
+.ap-pick { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.ap-pick input { margin: 0; }
+.ap-pick-only {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ap-pick-only:hover b { color: var(--ap-accent); }
+.ap-pick-only:focus-visible { outline: 2px solid var(--ap-accent); outline-offset: 2px; border-radius: 4px; }
 
 /* ---------- 工具栏与筛选 ---------- */
 .ap-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
@@ -171,30 +192,6 @@
 .ap-input.is-invalid { border-color: var(--ap-error); }
 .ap-textarea { min-height: 68px; resize: vertical; font-family: var(--ap-mono); font-size: 12px; }
 .ap-search { flex: 1 1 160px; min-width: 88px; max-width: 280px; width: auto; }
-.ap-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
-.ap-chip {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--ap-line);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ap-muted);
-  font: inherit;
-  font-size: 12.5px;
-  cursor: pointer;
-}
-.ap-chip:hover:not(:disabled) { color: var(--ap-text); border-color: color-mix(in srgb, var(--ap-text) 30%, var(--ap-line)); }
-.ap-chip[aria-pressed="true"] {
-  color: var(--ap-text);
-  border-color: color-mix(in srgb, var(--ap-accent) 60%, transparent);
-  background: color-mix(in srgb, var(--ap-accent) 14%, transparent);
-}
-.ap-chip:disabled { opacity: 0.5; cursor: default; }
-.ap-chip-count { font-size: 11px; color: var(--ap-muted); font-variant-numeric: tabular-nums; }
 
 /* ---------- 提示条 ---------- */
 .ap-banner-error,
@@ -308,6 +305,8 @@
 }
 /* 有行末动作的视图固定动作列宽，同一视图里的多个矩阵状态列也对齐 */
 .ap-matrix-act { grid-template-columns: minmax(0, 1fr) auto 40px; }
+/* 单端视图的 MCP 行末有「编辑」「移除」两个图标 */
+.ap-matrix-act.is-two { grid-template-columns: minmax(0, 1fr) auto 76px; }
 .ap-rules-main.ap-matrix-act { grid-template-columns: minmax(0, 1fr) auto 104px; }
 .ap-matrix + .ap-matrix { margin-top: 16px; }
 .ap-matrix > * { grid-column: 1 / -1; }
@@ -733,7 +732,7 @@
   .ap-col-head { display: none; }
   .ap-matrix-group { display: flex; }
   .ap-matrix-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; padding: 10px 12px; }
-  .ap-matrix-row > .ap-cells { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .ap-matrix-row > .ap-cells { grid-column: 1 / -1; grid-row: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
   .ap-cell { width: auto; }
   .ap .ap-switch { width: 100%; height: 38px; margin: 0; gap: 5px; }
   .ap-cell-label { display: inline; font-size: 11px; }

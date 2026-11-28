@@ -33,6 +33,8 @@ export async function readPluginState(harnessPaths) {
 
   const claudeDir = harnessPaths['claude-code'].pluginsDir;
   const claudeInstalled = await readJsonQuiet(join(claudeDir, 'installed_plugins.json'));
+  // 停用的插件在 enabledPlugins 里记为 false；没有记录视为启用
+  const claudeEnabled = (await readJsonQuiet(join(harnessPaths['claude-code'].configDir, 'settings.json')))?.enabledPlugins ?? {};
   state['claude-code'] = {
     plugins: await Promise.all(Object.entries(claudeInstalled?.plugins ?? {}).map(async ([id, entries]) => {
       const [name, marketplace] = splitId(id);
@@ -40,14 +42,14 @@ export async function readPluginState(harnessPaths) {
       let version = typeof entry?.version === 'string' && entry.version !== 'unknown' ? entry.version.trim() : '';
       if (!version) version = await manifestVersion(entry?.installPath);
       if (!version && typeof entry?.gitCommitSha === 'string') version = entry.gitCommitSha.slice(0, 7);
-      return { name, marketplace, version, installPath: entry?.installPath || '' };
+      return { name, marketplace, version, installPath: entry?.installPath || '', enabled: claudeEnabled[id] !== false };
     })),
   };
 
   const codexHome = dirname(harnessPaths.codex.mcpFile);
   const toml = await readTextQuiet(harnessPaths.codex.mcpFile);
   const codexPlugins = [];
-  for (const m of toml.matchAll(/^\[plugins\."([^"]+)"\]/gm)) {
+  for (const m of toml.matchAll(/^\[plugins\."([^"]+)"\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/gm)) {
     const [name, marketplace] = splitId(m[1]);
     let installPath = '';
     let version = '';
@@ -59,20 +61,30 @@ export async function readPluginState(harnessPaths) {
         version = await manifestVersion(installPath) || (latest === 'local' ? '' : latest);
       }
     } catch { /* 没有缓存目录时版本留空 */ }
-    codexPlugins.push({ name, marketplace, version, installPath });
+    codexPlugins.push({ name, marketplace, version, installPath, enabled: !/^\s*enabled\s*=\s*false\b/m.test(m[2]) });
   }
   state.codex = { plugins: codexPlugins };
 
   const agyPlugins = [];
+  // agy 停用记在 config.json 的 plugins.<名称>.enabled；没有记录视为启用
+  const agyConfig = (await readJsonQuiet(join(dirname(harnessPaths.antigravity.pluginsDir), 'config.json')))?.plugins ?? {};
   try {
     for (const entry of await readdir(harnessPaths.antigravity.pluginsDir, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
       const dir = join(harnessPaths.antigravity.pluginsDir, entry.name);
-      agyPlugins.push({ name: entry.name, marketplace: '', version: await manifestVersion(dir), installPath: dir });
+      agyPlugins.push({ name: entry.name, marketplace: '', version: await manifestVersion(dir), installPath: dir, enabled: agyConfig[entry.name]?.enabled !== false });
     }
   } catch { /* 目录不存在即没有插件 */ }
   state.antigravity = { plugins: agyPlugins };
   return state;
+}
+
+// 各端已启用插件自带的 Skills 目录：{ 端: [{ dir, plugin }] }，供 Skills 列表一并展示
+export async function pluginSkillDirs(harnessPaths) {
+  const state = await readPluginState(harnessPaths);
+  return Object.fromEntries(PLUGIN_HARNESSES.map(h => [h, state[h].plugins
+    .filter(plugin => plugin.enabled && plugin.installPath)
+    .map(plugin => ({ dir: join(plugin.installPath, 'skills'), plugin: plugin.name }))]));
 }
 
 // 已装插件按「名称@市场」合并；Antigravity 没有市场名，并入第一个同名行

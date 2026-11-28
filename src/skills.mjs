@@ -28,8 +28,9 @@ async function scanSkillsDir(dir) {
   return items;
 }
 
-// 行 = 4 端 Skills 目录里出现过的名称；consistent 表示各端指向同一份内容（真实路径相同）
-export async function listSkills(harnessPaths) {
+// 行 = 4 端 Skills 目录与各端已启用插件里出现过的名称；consistent 表示各端指向同一份内容（真实路径相同）
+// pluginDirs：{ 端: [{ dir, plugin }] }，插件里的 Skill 带上 plugin 名；同一端 Skills 目录里已有同名的以目录为准
+export async function listSkills(harnessPaths, pluginDirs = {}) {
   const rows = new Map();
   const errors = {};
   for (const harnessId of HARNESS_IDS) {
@@ -37,9 +38,12 @@ export async function listSkills(harnessPaths) {
     try { items = await scanSkillsDir(harnessPaths[harnessId].skillsDir); } catch (error) {
       errors[harnessId] = error.message;
     }
+    for (const { dir, plugin } of pluginDirs[harnessId] ?? []) {
+      try { items.push(...(await scanSkillsDir(dir)).map(item => ({ ...item, plugin }))); } catch { /* 插件目录读不了就跳过 */ }
+    }
     for (const item of items) {
       if (!rows.has(item.name)) rows.set(item.name, { name: item.name, harnesses: {} });
-      rows.get(item.name).harnesses[harnessId] = item;
+      rows.get(item.name).harnesses[harnessId] ??= item;
     }
   }
   const list = [...rows.values()].map(row => {

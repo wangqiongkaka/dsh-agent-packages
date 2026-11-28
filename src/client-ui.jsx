@@ -48,7 +48,7 @@ export function Glyph({ status }) {
 }
 
 // 分组标题行与数据行共用三列网格；第一个分组带端名表头，与标题同一行对齐（宽面板显示全称，窄面板显示简称）
-export function MatrixGroup({ title, count, labels = false, children }) {
+export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_IDS, children }) {
   return (
     <div className="ap-matrix-group">
       <div className="ap-group-title">
@@ -57,7 +57,7 @@ export function MatrixGroup({ title, count, labels = false, children }) {
       </div>
       {labels ? (
         <div className="ap-cells ap-col-head" aria-hidden="true">
-          {HARNESS_IDS.map(h => (
+          {harnesses.map(h => (
             <span key={h} className="ap-cell" title={HARNESS_META[h].label}>
               <span className="ap-col-full">{HARNESS_META[h].label}</span>
               <span className="ap-col-short">{HARNESS_SHORT[h]}</span>
@@ -144,19 +144,6 @@ export function IconButton({ icon, label, className = '', ...props }) {
     <button type="button" className={`ap-icon-btn ${className}`.trim()} aria-label={label} title={label} {...props}>
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={ICONS[icon]} /></svg>
     </button>
-  );
-}
-
-// 分组筛选：options 为 [{ id, label, count }]
-export function FilterChips({ options, value, onChange }) {
-  return (
-    <div className="ap-chips" role="group" aria-label="筛选">
-      {options.map(option => (
-        <button key={option.id} type="button" className="ap-chip" aria-pressed={value === option.id} onClick={() => onChange(option.id)}>
-          {option.label}<span className="ap-chip-count">{option.count}</span>
-        </button>
-      ))}
-    </div>
   );
 }
 
