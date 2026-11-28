@@ -235,16 +235,20 @@ function McpForm({ ctx, initial, editing, onClose }) {
           </fieldset>}
         </div>
         <aside className="ap-form-side" aria-label="将写入的配置">
-          <h4>将写入</h4>
-          <p className="ap-help">{editing ? '只改动这一端的这个 key，原有的其他字段（如 alwaysLoad）原样保留。' : '只新增这个 key，其他条目不动；没勾选的端不改动。'}</p>
+          {/* 「将写入」：桌面常开；手机上默认收起、点标题行展开（都由样式按容器宽度决定）。错误提示留在折叠区外 */}
+          <details className="ap-preview-fold">
+            <summary>将写入</summary>
+            <p className="ap-help">{editing ? '只改动这一端的这个 key，原有的其他字段（如 alwaysLoad）原样保留。' : '只新增这个 key，其他条目不动；没勾选的端不改动。'}</p>
+            {previews.length ? previews.map(item => (
+              <div key={item.h} className="ap-preview-item">
+                <span className="ap-preview-title">{harnessLabel(item.h)} · <span className="ap-mono">{item.file}</span></span>
+                {item.error ? <p className="ap-help">{item.error}</p> : <pre className="ap-code">{item.text}</pre>}
+              </div>
+            )) : null}
+          </details>
           {dshKeyBad && draft.harnesses.includes('dsh') && <p className="ap-field-error" role="alert">DSH 原生的 key 只能包含字母、数字、下划线和短横线，最长 32 位；请改 key，或取消勾选 DSH 原生。</p>}
           {taken.length > 0 && <p className="ap-field-error" role="alert">「{draft.key.trim()}」在 {taken.map(harnessLabel).join('、')} 已存在，请取消勾选，或在列表里用「编辑」修改。</p>}
-          {previews.length ? previews.map(item => (
-            <div key={item.h} className="ap-preview-item">
-              <span className="ap-preview-title">{harnessLabel(item.h)} · <span className="ap-mono">{item.file}</span></span>
-              {item.error ? <p className="ap-help">{item.error}</p> : <pre className="ap-code">{item.text}</pre>}
-            </div>
-          )) : <p className="ap-field-error" role="alert">至少选择一个端</p>}
+          {!previews.length && <p className="ap-field-error" role="alert">至少选择一个端</p>}
         </aside>
       </div>
       <div className="ap-editor-footer">

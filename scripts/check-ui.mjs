@@ -527,6 +527,46 @@ try {
   const editBox = await page.getByRole('button', { name: '编辑 playwright' }).boundingBox();
   assert.ok(editBox.x >= 0 && editBox.x + editBox.width <= 390, `移动端行末按钮超出视口：${JSON.stringify(editBox)}`);
   await page.screenshot({ path: 'artifacts/packages-mobile.png', fullPage: true });
+  // 手机端：端选择浮层只列端名、不超一屏；「将写入」默认收起、点开才展开；保存按钮不被遮挡
+  await page.locator('.ap-paths-btn').click();
+  assert.equal(await page.locator('.ap-pick-only span').first().isVisible(), false, '手机端浮层不铺完整路径');
+  const pickList = await page.locator('.ap-paths-list').boundingBox();
+  assert.ok(pickList.y >= 0 && pickList.y + pickList.height <= 844, `手机端端选择浮层应在一屏内：${JSON.stringify(pickList)}`);
+  await page.screenshot({ path: 'artifacts/packages-mobile-picker.png' });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '添加 MCP' }).click();
+  const fold = page.locator('.ap-preview-fold');
+  // 新表单还没填命令，预览区是「填写命令后显示」的提示文字；用折叠区里的说明文字判断是否展开
+  const foldBody = fold.locator(':scope > .ap-help');
+  assert.equal(await foldBody.isVisible(), false, '手机端「将写入」默认收起');
+  const sideH = async () => Math.round((await page.locator('.ap-form-side').boundingBox()).height);
+  const collapsedH = await sideH();
+  await page.screenshot({ path: 'artifacts/packages-mobile-form.png', fullPage: true });
+  await fold.locator('summary').click();
+  assert.equal(await foldBody.isVisible(), true, '点标题行后展开');
+  assert.ok(await sideH() > collapsedH + 100, `展开后预览区应变高：${collapsedH} → ${await sideH()}`);
+  await fold.locator('summary').click();
+  assert.equal(await foldBody.isVisible(), false, '再点收起');
+  assert.equal(await sideH(), collapsedH, '收起后回到一行');
+  await page.locator('.ap-editor').getByRole('button', { name: '取消' }).click();
+  // 320px 宽的手机：五个 Tab 仍完整可见（页面不溢出不够，滚动条会把放不下的 Tab 藏起来）
+  await page.setViewportSize({ width: 320, height: 568 });
+  for (const name of [/Skills/, /MCP/, /Hooks/, /插件/, /规则/]) {
+    await page.getByRole('tab', { name }).click();
+    const tabs = await page.locator('.ap-tablist').evaluate(el => ({ fits: el.scrollWidth <= el.clientWidth + 1, right: Math.round(el.lastElementChild.getBoundingClientRect().right), edge: Math.round(el.getBoundingClientRect().right) }));
+    assert.ok(tabs.fits && tabs.right <= tabs.edge, `320px 下 Tab 栏应完整放得下：${name} ${JSON.stringify(tabs)}`);
+  }
+  // 最小屏幕（320×568）上端选择浮层仍在一屏内，每行够手指点
+  await page.getByRole('tab', { name: /MCP/ }).click();
+  await page.locator('.ap-paths-btn').click();
+  const small = await page.locator('.ap-paths-list').evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return { bottom: box.bottom, vh: innerHeight, rowH: [...el.querySelectorAll('li')].map(li => Math.round(li.getBoundingClientRect().height)) };
+  });
+  assert.ok(small.bottom <= small.vh && small.rowH.every(h => h >= 44), `最小屏幕上端选择浮层应在一屏内且每行 ≥ 44px：${JSON.stringify(small)}`);
+  await page.screenshot({ path: 'artifacts/packages-mobile-320.png', fullPage: true });
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 844 });
 
   // 6. 面板宽度 585：状态列对齐、标题行不换行、工具栏一行、表头与分组标题同一行
   await page.setViewportSize({ width: 585, height: 1000 });
@@ -548,6 +588,7 @@ try {
 
   await page.getByRole('tab', { name: /MCP/ }).click();
   await page.getByRole('button', { name: '添加 MCP' }).click();
+  assert.equal(await page.locator('.ap-preview-fold > .ap-help').isVisible(), true, '面板宽度下「将写入」默认展开（桌面行为不变）');
   await page.screenshot({ path: 'artifacts/packages-mcp-form-panel.png', fullPage: true });
   await page.locator('.ap-editor').getByRole('button', { name: '取消' }).click();
 

@@ -300,7 +300,7 @@ export function PackagesPage() {
               const attention = item.attention(state);
               return (
                 <button key={item.id} type="button" role="tab" className="ap-tab" aria-selected={tab === item.id} onClick={() => switchTab(item.id)}>
-                  {item.label}
+                  <span className="ap-tab-name">{item.label}</span>
                   <span className="ap-tab-count">{item.count(state, picked)}</span>
                   {attention > 0 && (
                     <span className="ap-tab-attn" title={item.id === 'rules' ? `${attention} 端待同步` : `${attention} 项需处理`}>

@@ -54,6 +54,7 @@
 .ap-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
 /* ---------- 视图导航 ---------- */
+/* Tab 横向排一行、名称不截断；放不下时按容器宽度收间距（见文末两档容器查询），只在非设备宽度下才横向滚动 */
 .ap-tabs { margin: 0 0 14px; }
 .ap-tablist {
   display: flex;
@@ -62,6 +63,7 @@
   overflow-x: auto;
   scrollbar-width: none;
 }
+.ap-tab-name { white-space: nowrap; }
 .ap-tab {
   appearance: none;
   display: inline-flex;
@@ -518,7 +520,12 @@
   border-radius: 10px;
   background: var(--ap-subtle);
 }
-.ap-form-side h4 { font-size: 13px; font-weight: 600; }
+/* 「将写入」桌面宽度下始终展开、标题行不可点；手机上默认收起、点标题行展开，规则见文末窄容器查询。
+   details 不带 open：桌面靠 ::details-content 强制显示内容（浏览器不认识时退化为可点开，内容不丢） */
+.ap-preview-fold::details-content { content-visibility: visible; }
+.ap-preview-fold > summary { display: block; font-size: 13px; font-weight: 600; pointer-events: none; }
+.ap-preview-fold > summary::-webkit-details-marker { display: none; }
+.ap-preview-fold > .ap-help { margin-top: 6px; }
 .ap-preview-item { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ap-preview-title { font-size: 12px; color: var(--ap-muted); overflow-wrap: anywhere; }
 .ap-code {
@@ -714,27 +721,77 @@
   .ap-tab-attn-text { display: none; }
   .ap-search { max-width: none; }
 }
-/* 窄面板：状态格移到第二行、4 格等分并显示端名，避免挤压名称 */
+/* 窄面板（手机）：状态格移到第二行、4 格等分并显示端名，避免挤压名称；
+   状态格整格可点（36px 高），行末图标布局仍 32px、可点区域向外扩 6px */
 @container ap (max-width: 460px) {
-  .ap-tablist { gap: 16px; }
+  /* 放不下时收 Tab 间距；名称完整，不截断 */
+  .ap-tablist { gap: 12px; }
   .ap-matrix { display: flex; flex-direction: column; }
   .ap-col-head { display: none; }
   .ap-matrix-group { display: flex; }
-  .ap-matrix-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; padding: 10px 12px; }
-  .ap-matrix-row > .ap-cells { grid-column: 1 / -1; grid-row: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+  .ap-matrix-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; padding: 8px 6px 6px 12px; }
+  .ap-matrix-row > .ap-cells { grid-column: 1 / -1; grid-row: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
   .ap-cell { width: auto; }
-  .ap .ap-switch { width: 100%; height: 38px; margin: 0; gap: 5px; }
+  /* 只读格没有可点区域，给整格留出触控高度；可点的开关格铺满这一格 */
+  .ap-matrix-row > .ap-cells .ap-cell-static,
+  .ap-matrix-row > .ap-cells .ap-switch { width: 100%; height: 36px; margin: 0; gap: 3px; }
+  /* 行末图标按钮：布局仍是 32px，可点区域用伪元素向外扩 6px（相邻按钮各扩 6px 正好相接，不重叠） */
+  .ap-matrix-row > .ap-pkg-actions { gap: 2px; align-self: center; }
+  .ap-matrix-row > .ap-pkg-actions .ap-icon-btn { position: relative; }
+  .ap-matrix-row > .ap-pkg-actions .ap-icon-btn::after { content: ''; position: absolute; inset: -6px; }
+  /* 行末是文字按钮（纳管）时保证高度 */
+  .ap-matrix-row > .ap-pkg-actions > button:not(.ap-icon-btn) { min-height: 40px; }
   .ap-cell-label { display: inline; font-size: 11px; }
   .ap-cell-static .ap-cell-label { color: var(--ap-muted); }
+  /* 带状态文字的只读格（规则「各端文件」）：图形 + 状态文字 + 端名三层，给足高度不挤压 */
+  .ap-matrix-row > .ap-cells .ap-cell-static:has(.ap-cell-caption) { height: 52px; }
   .ap-confirm, .ap-row-error, .ap-row-detail { margin-left: 0; padding-left: 0; }
   .ap-confirm, .ap-row-error { padding-left: 12px; }
-  .ap-kv-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .ap-kv-row .ap-kv-val { grid-column: 1 / -1; }
-  .ap-kv-row.is-split .ap-kv-key { grid-column: 1; }
-  .ap-kv-split .ap-kv-val { grid-column: auto; }
+  /* 环境变量行：变量名一行；值与删除按钮同行；「按端不同」链接靠到变量名那行右端（两行，不增高度） */
+  .ap-kv-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "key acts" "val val"; row-gap: 6px; align-items: center; }
+  .ap-kv-row > .ap-kv-key { grid-area: key; }
+  .ap-kv-row > .ap-kv-val { grid-area: val; }
+  .ap-kv-row > .ap-kv-acts { grid-area: acts; justify-self: end; }
+  /* 「按端不同」时每端一行「端名 + 输入框」占整行，操作按钮回到右下 */
+  .ap-kv-row.is-split { grid-template-areas: "key acts" "split split"; }
+  .ap-kv-row.is-split > .ap-kv-key { grid-column: auto; }
+  .ap-kv-row > .ap-kv-split { grid-area: split; }
+  /* 手机上端名不截断（「Claude Code」比 72px 长），给第一列足够宽度 */
+  .ap-kv-split .ap-kv-sub { grid-template-columns: max-content minmax(0, 1fr); gap: 6px; }
+  .ap-kv-split .ap-kv-sub > span { white-space: normal; overflow: visible; }
+  /* 工具栏：搜索独占一行，端选择、刷新、主操作同行靠右 */
+  .ap-toolbar { gap: 8px; }
+  .ap-toolbar .ap-search { flex: 1 1 100%; max-width: none; }
+  .ap-toolbar-actions { width: 100%; margin-left: 0; justify-content: flex-end; }
+  .ap-toolbar-actions > .ap-paths { margin-right: auto; }
+  /* 端选择浮层：手机上只列端名，不铺完整路径（路径在展开条目与「本机路径」里看） */
+  .ap-pick-only span { display: none; }
+  .ap-paths-list { min-width: 0; max-width: 100%; }
+  .ap-paths-list li { padding: 12px 10px; min-height: 44px; align-items: center; }
+  .ap-paths-btn { min-height: 40px; }
+  /* 端卡片、分段按钮、环境变量行：整行可点，高度够手指 */
+  .ap-target { min-height: 48px; align-items: center; }
+  .ap-target input { margin: 0; width: 18px; height: 18px; }
+  .ap-seg { display: flex; flex-wrap: nowrap; align-self: stretch; }
+  .ap-seg-item { flex: 1 1 0; justify-content: center; min-height: 40px; padding: 0 8px; }
+  .ap-kv-acts .ap-link-btn { min-height: 40px; }
+  .ap-editor { padding: 14px 12px; }
+  /* 「将写入」手机上默认收起、点标题行展开：恢复原生折叠，标题行可点并带箭头 */
+  .ap-preview-fold::details-content { content-visibility: hidden; }
+  .ap-preview-fold[open]::details-content { content-visibility: visible; }
+  .ap-preview-fold > summary { pointer-events: auto; cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
+  .ap-preview-fold > summary::after { content: ''; flex-shrink: 0; width: 7px; height: 7px; margin-right: 4px; margin-top: -3px; border-right: 1.5px solid var(--ap-muted); border-bottom: 1.5px solid var(--ap-muted); transform: rotate(45deg); transition: transform 0.15s ease; }
+  .ap-preview-fold[open] > summary::after { margin-top: 3px; transform: rotate(-135deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .ap-row-chevron, .ap .ap-switch, .ap-paths-btn::after { transition: none; }
   .ap-glyph-busy, .ap-icon-btn.is-busy svg { animation: none; }
+}
+
+/* 最窄的一档（容器 ≤ 300px，约 348px 视口及以下）：五个 Tab 在 12px 间距下需要 300px，放不下时再收间距与内边距，
+   名称仍完整一行、不滚动（收完需要约 257px） */
+@container ap (max-width: 300px) {
+  .ap-tablist { gap: 6px; }
+  .ap-tab { gap: 4px; padding: 0 1px; }
 }
