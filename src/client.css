@@ -99,7 +99,8 @@
 }
 
 /* ---------- 本机路径下拉（工具栏内，点开浮层显示完整路径） ---------- */
-.ap-paths { position: relative; }
+/* 浮层相对整条工具栏定位：右对齐工具栏、宽度不超过工具栏，长路径换行而不是伸出页面 */
+.ap-paths { position: static; }
 .ap-paths-btn {
   display: inline-flex;
   align-items: center;
@@ -137,7 +138,7 @@
   z-index: 30;
   width: max-content;
   min-width: 260px;
-  max-width: min(480px, 90vw);
+  max-width: min(480px, 100%);
   margin: 0;
   padding: 6px;
   list-style: none;
@@ -169,11 +170,12 @@
   text-align: left;
   cursor: pointer;
 }
+.ap-pick-only, .ap-pick-only span { white-space: normal; overflow-wrap: anywhere; word-break: break-all; }
 .ap-pick-only:hover b { color: var(--ap-accent); }
 .ap-pick-only:focus-visible { outline: 2px solid var(--ap-accent); outline-offset: 2px; border-radius: 4px; }
 
 /* ---------- 工具栏与筛选 ---------- */
-.ap-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+.ap-toolbar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
 .ap-toolbar-actions { margin-left: auto; }
 .ap-filters { display: flex; flex-wrap: nowrap; gap: 8px; align-items: center; flex: 1 1 260px; min-width: 0; max-width: 100%; }
 .ap-input,
@@ -262,6 +264,7 @@
 .ap-badge-err { border-color: color-mix(in srgb, var(--ap-error) 50%, transparent); color: var(--ap-error); }
 
 .ap-pkg-actions { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 2px; }
+.ap-icon-slot { display: inline-block; width: 32px; height: 32px; flex: none; }
 .ap-icon-btn {
   appearance: none;
   display: inline-grid;
@@ -301,12 +304,15 @@
   border: 1px solid var(--ap-line);
   border-radius: 12px;
   background: var(--ap-bg);
+  /* clip 而不是 hidden：保留圆角裁剪，又不让外框变成滚动容器，表头才能吸顶 */
   overflow: hidden;
+  overflow: clip;
 }
 /* 有行末动作的视图固定动作列宽，同一视图里的多个矩阵状态列也对齐 */
 .ap-matrix-act { grid-template-columns: minmax(0, 1fr) auto 40px; }
-/* 单端视图的 MCP 行末有「编辑」「移除」两个图标 */
+/* MCP 行末：多端视图「编辑」「添加到其他端」，单端视图再加「移除」 */
 .ap-matrix-act.is-two { grid-template-columns: minmax(0, 1fr) auto 76px; }
+.ap-matrix-act.is-three { grid-template-columns: minmax(0, 1fr) auto 112px; }
 .ap-rules-main.ap-matrix-act { grid-template-columns: minmax(0, 1fr) auto 104px; }
 .ap-matrix + .ap-matrix { margin-top: 16px; }
 .ap-matrix > * { grid-column: 1 / -1; }
@@ -333,6 +339,8 @@
   background: var(--ap-subtle);
 }
 .ap-matrix > .ap-matrix-group:first-child { border-top: 0; }
+/* 标题与端名列头吸顶：列表很长时滚动仍看得到列名 */
+.ap-matrix > .ap-matrix-group:first-child { position: sticky; top: 0; z-index: 4; box-shadow: 0 1px 0 var(--ap-line); }
 .ap-group-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
 .ap-matrix-group h3 { font-size: 13px; line-height: 20px; font-weight: 600; }
 .ap-group-count { margin-left: 6px; font-weight: 400; color: var(--ap-muted); }
@@ -366,7 +374,8 @@
 .ap-cell-static.is-file { color: var(--ap-warn-text); }
 .ap-cell-static.is-none { opacity: 0.6; }
 
-/* 端开关：实心 ✓=已有；虚线 +=可开启；警示色 ✕=损坏；斜纹=锁定或不可用 */
+/* 端开关：与只读状态格同一外观，只显示图形——绿色 ✓=已有，灰色 +=可开启，红色 ✕=损坏，淡灰短横=不可用；
+   可点的格子悬停 / 键盘聚焦时显示浅底 */
 .ap .ap-switch {
   appearance: none;
   flex-direction: row;
@@ -374,37 +383,24 @@
   height: 34px;
   margin-inline: calc((var(--ap-col) - min(calc(var(--ap-col) - 6px), 56px)) / 2);
   padding: 0;
-  border: 1px dashed color-mix(in srgb, var(--ap-text) 22%, var(--ap-line));
+  border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--ap-muted);
   font: inherit;
   font-size: 11px;
   cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.ap-switch:hover:not(:disabled) { border-style: solid; border-color: var(--ap-accent); color: var(--ap-accent); }
-.ap-switch.is-on {
-  border-style: solid;
-  border-color: color-mix(in srgb, var(--ap-accent) 75%, transparent);
-  background: color-mix(in srgb, var(--ap-accent) 16%, transparent);
-  color: color-mix(in srgb, var(--ap-accent) 70%, var(--ap-text));
-}
-.ap-switch.is-on:hover:not(:disabled) { background: color-mix(in srgb, var(--ap-accent) 24%, transparent); }
-.ap-switch.is-broken {
-  border-color: var(--ap-warn);
-  background: color-mix(in srgb, var(--ap-warn) 14%, transparent);
-  color: var(--ap-warn-text);
-}
-.ap-switch.is-busy { border-style: solid; border-color: var(--ap-accent); color: var(--ap-accent); }
+.ap-switch:hover:not(:disabled) { background: var(--ap-hover); color: var(--ap-text); }
+.ap-switch:focus-visible { outline: 2px solid var(--ap-accent); outline-offset: 1px; }
+.ap-switch.is-on,
+.ap-switch.is-on:hover:not(:disabled) { color: var(--ap-success); }
+.ap-switch.is-broken,
+.ap-switch.is-broken:hover:not(:disabled) { color: var(--ap-error); }
+.ap-switch.is-busy { color: var(--ap-accent); }
 .ap-switch:disabled { cursor: default; }
-.ap-switch.is-blocked {
-  cursor: not-allowed;
-  border: 1px solid transparent;
-  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ap-text) 7%, transparent) 0 4px, transparent 4px 9px);
-  color: var(--ap-muted);
-  opacity: 0.75;
-}
+.ap-switch.is-blocked { cursor: not-allowed; opacity: 0.6; }
 
 /* ---------- 行 ---------- */
 .ap-row-main { min-width: 0; }
@@ -509,14 +505,6 @@
 .ap-list > .ap-editor { margin-bottom: 0; }
 .ap-editor-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 14px; }
 .ap-editor-head h3 { font-size: 16px; font-weight: 600; }
-.ap-info {
-  margin-bottom: 14px;
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--ap-accent) 40%, transparent);
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--ap-accent) 7%, transparent);
-  font-size: 13px;
-}
 .ap-form-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 20px; }
 .ap-form-main { flex: 999 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .ap-form-side {
@@ -551,6 +539,7 @@
 .ap-fieldset > legend { padding: 0; margin-bottom: 6px; }
 .ap-field-error { font-size: 12px; color: var(--ap-error); }
 /* 按面板实际宽度自动分列，同行输入框底部对齐 */
+.ap-field-narrow { max-width: 180px; }
 .ap-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); align-items: end; gap: 12px; }
 .ap-kv-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ap-kv-list { display: flex; flex-direction: column; gap: 8px; }

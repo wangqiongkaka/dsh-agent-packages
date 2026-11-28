@@ -51,7 +51,7 @@ test('Skills：只读，按名称合并 4 端；各端副本不同标为不一�
   assert.equal(await exists(join(homeDir, '.codex', 'skills', 'notes')), false);
 });
 
-test('MCP：添加 / 编辑按所选端跨格式写入、保留未建模字段；格子只能移除，不再同步', async t => {
+test('MCP：添加按所选端跨格式写入，已存在则拒绝；编辑只改一个端并保留未建模字段；格子只能移除，不再同步', async t => {
   const { homeDir, service } = await setup(t, 'ap-mcp-');
   const claudeFile = join(homeDir, '.claude.json');
   await writeFile(claudeFile, JSON.stringify({
@@ -81,9 +81,16 @@ test('MCP：添加 / 编辑按所选端跨格式写入、保留未建模字段�
   assert.equal(codex.env.MODE, 'fast');
   assert.equal(on.state.mcp.rows[0].consistent, true, '归一化后两端定义一致');
 
-  // 手工编辑并写回 Claude：alwaysLoad 等未建模字段保留，无关配置不动
+  // 不做跨端同步：添加时 key 已在所选端存在则拒绝；编辑只能改一个已有该 key 的端
+  await assert.rejects(() => service.action({ type: 'mcp.save', key: 'Chrome-DevTools', harnesses: ['claude-code', 'antigravity'], spec: { command: 'x' } }), /在 Claude Code、Codex 已存在|在 Claude Code 已存在/);
+  await assert.rejects(() => service.action({ type: 'mcp.save', mode: 'edit', key: 'Chrome-DevTools', harnesses: ['claude-code', 'codex'], spec: { command: 'x' } }), /编辑只能修改一个已有该 MCP 的端/);
+  await assert.rejects(() => service.action({ type: 'mcp.save', mode: 'edit', key: 'Chrome-DevTools', harnesses: ['antigravity'], spec: { command: 'x' } }), /编辑只能修改一个已有该 MCP 的端/);
+  assert.equal((await readJsonMcpServers(join(homeDir, '.gemini', 'config', 'mcp_config.json')))['Chrome-DevTools'], undefined, '被拒绝时不写入任何端');
+
+  // 编辑 Claude：alwaysLoad 等未建模字段保留，无关配置不动
   await service.action({
     type: 'mcp.save',
+    mode: 'edit',
     key: 'Chrome-DevTools',
     harnesses: ['claude-code'],
     spec: { transport: 'stdio', command: 'npx', args: ['chrome-devtools-mcp', '--headless'], env: { MODE: 'fast' }, envRefs: ['TOKEN'] },
@@ -185,6 +192,108 @@ test('Skills：一并列出各端已启用插件自带的 Skill，按名称合�
   assert.equal(helper.harnesses.antigravity.plugin, 'tidy');
   assert.equal(helper.harnesses.codex.plugin, '', 'Skills 目录里的同名项优先');
   assert.equal(helper.harnesses['claude-code'].path, join(tidyDir, 'skills', 'tidy-helper'));
+});
+
+test('Hooks：只读列出三端用户配置与已启用插件的 hooks；插件清单指定的文件优先；Antigravity 按来源名分组；停用插件不列', async t => {
+  const { homeDir, service } = await setup(t, 'ap-hooks-');
+  const claudeDir = join(homeDir, '.claude');
+  await seedPlugins(homeDir, claudeDir);
+  await writeFile(join(claudeDir, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Skill', hooks: [{ type: 'command', command: 'echo pre', timeout: 5 }] }] } }));
+  // Claude 插件 tidy：清单 hooks 指向 a.json，默认的 hooks/hooks.json 不再读
+  const tidyDir = join(claudeDir, 'plugins', 'cache', 'tools', 'tidy', '1.0.0');
+  await mkdir(join(tidyDir, '.claude-plugin'), { recursive: true });
+  await mkdir(join(tidyDir, 'hooks'), { recursive: true });
+  await writeFile(join(tidyDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'tidy', hooks: ['./hooks/a.json'] }));
+  await writeFile(join(tidyDir, 'hooks', 'a.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'tidy-stop' }] }] } }));
+  await writeFile(join(tidyDir, 'hooks', 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: 'should-not-read' }] }] } }));
+  // Codex：用户 hooks.json；内置插件 browser 把 hooks 直接写在清单里（MCP 工具型）
+  await writeFile(join(homeDir, '.codex', 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'codex-stop', timeout: 60 }] }] } }));
+  const browserManifest = join(homeDir, '.codex', 'plugins', 'cache', 'openai-bundled', 'browser', '1.0.0', '.codex-plugin');
+  await mkdir(browserManifest, { recursive: true });
+  await writeFile(join(browserManifest, 'plugin.json'), JSON.stringify({ name: 'browser', hooks: { hooks: { Interrupt: [{ hooks: [{ type: 'mcp_tool', server: 'node_repl', tool: 'turn_ended' }] }] } } }));
+  // Antigravity：hooks.json 外层是来源名；停用的 tidy 插件不列
+  await writeFile(join(homeDir, '.gemini', 'config', 'hooks.json'), JSON.stringify({ 'coding-agents': { PreInvocation: [{ command: 'agy-pre', timeout: 30 }] } }));
+  await writeFile(join(homeDir, '.gemini', 'config', 'plugins', 'tidy', 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: 'agy-tidy' }] }] } }));
+  await writeFile(join(homeDir, '.gemini', 'config', 'config.json'), JSON.stringify({ plugins: { tidy: { enabled: false } } }));
+
+  const { hooks, harnesses } = await service.state();
+  const brief = list => list.map(h => [h.event, h.matcher, h.source, h.command, h.timeout]);
+  assert.deepEqual(brief(hooks['claude-code']), [['PreToolUse', 'Skill', '用户配置', 'echo pre', 5], ['Stop', '', '插件 tidy', 'tidy-stop', null]]);
+  assert.deepEqual(brief(hooks.codex), [['Stop', '', '用户配置', 'codex-stop', 60], ['Interrupt', '', '插件 browser', 'MCP 工具 node_repl · turn_ended', null]]);
+  assert.deepEqual(brief(hooks.antigravity), [['PreInvocation', '', 'coding-agents', 'agy-pre', 30]]);
+  assert.deepEqual(hooks.dsh, []);
+  assert.equal(hooks['claude-code'][1].editable, false, '插件的 hook 不可编辑');
+  assert.equal(hooks['claude-code'][1].ref, undefined);
+  assert.equal(hooks['claude-code'][0].editable, true);
+  assert.equal(harnesses.find(h => h.id === 'dsh').hooksFile, null);
+  assert.equal(harnesses.find(h => h.id === 'codex').hooksFile, join(homeDir, '.codex', 'hooks.json'));
+});
+
+test('Hooks 增删改：只写用户级配置，保留其他设置与字段，空分组清理；过期或插件的 hook 拒绝', async t => {
+  const { homeDir, service } = await setup(t, 'ap-hooks-edit-');
+  const claudeSettings = join(homeDir, '.claude', 'settings.json');
+  await mkdir(join(homeDir, '.claude'), { recursive: true });
+  await writeFile(claudeSettings, JSON.stringify({ theme: 'dark', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'old-stop', statusMessage: 'Saving', timeout: 10 }] }] } }));
+  const hooksOf = async h => (await service.state()).hooks[h];
+  const act = input => service.action(input);
+
+  // Claude：新增两条同事件同匹配规则的 hook 并进同一组；其他设置保留
+  await act({ type: 'hook.save', harness: 'claude-code', hook: { event: 'PreToolUse', matcher: 'Bash', command: 'check-a', timeout: 5 } });
+  await act({ type: 'hook.save', harness: 'claude-code', hook: { event: 'PreToolUse', matcher: 'Bash', command: 'check-b' } });
+  let claude = JSON.parse(await readFile(claudeSettings, 'utf8'));
+  assert.equal(claude.theme, 'dark');
+  assert.deepEqual(claude.hooks.PreToolUse, [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'check-a', timeout: 5 }, { type: 'command', command: 'check-b' }] }]);
+
+  // 原地修改：命令与超时变了，statusMessage 保留
+  let stop = (await hooksOf('claude-code')).find(h => h.event === 'Stop');
+  await act({ type: 'hook.save', harness: 'claude-code', ref: stop.ref, expect: stop, hook: { event: 'Stop', matcher: '', command: 'new-stop', timeout: '' } });
+  claude = JSON.parse(await readFile(claudeSettings, 'utf8'));
+  assert.deepEqual(claude.hooks.Stop, [{ hooks: [{ type: 'command', command: 'new-stop', statusMessage: 'Saving' }] }]);
+
+  // 改事件：移到新事件下，旧事件空了就删掉
+  stop = (await hooksOf('claude-code')).find(h => h.event === 'Stop');
+  await act({ type: 'hook.save', harness: 'claude-code', ref: stop.ref, expect: stop, hook: { event: 'SessionEnd', matcher: '', command: 'new-stop' } });
+  claude = JSON.parse(await readFile(claudeSettings, 'utf8'));
+  assert.equal(claude.hooks.Stop, undefined);
+  assert.equal(claude.hooks.SessionEnd[0].hooks[0].statusMessage, 'Saving');
+
+  // 删除：组里删空就删组，事件空了就删事件
+  for (const command of ['check-a', 'check-b']) {
+    const hook = (await hooksOf('claude-code')).find(h => h.command === command);
+    await act({ type: 'hook.remove', harness: 'claude-code', ref: hook.ref, expect: hook });
+  }
+  assert.equal(JSON.parse(await readFile(claudeSettings, 'utf8')).hooks.PreToolUse, undefined);
+
+  // 配置在别处被改过：拒绝，不写入
+  const end = (await hooksOf('claude-code'))[0];
+  await assert.rejects(() => act({ type: 'hook.remove', harness: 'claude-code', ref: end.ref, expect: { ...end, command: 'stale' } }), /已在别处被修改或删除/);
+  await assert.rejects(() => act({ type: 'hook.save', harness: 'claude-code', hook: { event: 'Bad Event', command: 'x' } }), /事件名/);
+  await assert.rejects(() => act({ type: 'hook.save', harness: 'dsh', hook: { event: 'Stop', command: 'x' } }), /没有可写入的 hooks 配置/);
+
+  // Codex：hooks.json 不存在时新建
+  await act({ type: 'hook.save', harness: 'codex', hook: { event: 'Stop', command: 'codex-stop', timeout: 60 } });
+  assert.deepEqual(JSON.parse(await readFile(join(homeDir, '.codex', 'hooks.json'), 'utf8')), { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'codex-stop', timeout: 60 }] }] } });
+
+  // Antigravity：加进已有来源组（无匹配规则时直接放一条）、新建来源组；删掉组里最后一条时整组删除
+  const agyFile = join(homeDir, '.gemini', 'config', 'hooks.json');
+  await mkdir(join(homeDir, '.gemini', 'config'), { recursive: true });
+  await writeFile(agyFile, JSON.stringify({ 'coding-agents': { Stop: [{ command: 'agy-stop', timeout: 30 }] } }));
+  await act({ type: 'hook.save', harness: 'antigravity', group: 'coding-agents', hook: { event: 'PreInvocation', command: 'agy-pre' } });
+  await act({ type: 'hook.save', harness: 'antigravity', group: 'user', hook: { event: 'PostToolUse', matcher: 'write_file', command: 'agy-post' } });
+  let agy = JSON.parse(await readFile(agyFile, 'utf8'));
+  assert.deepEqual(agy['coding-agents'].PreInvocation, [{ type: 'command', command: 'agy-pre' }]);
+  assert.deepEqual(agy.user, { PostToolUse: [{ matcher: 'write_file', hooks: [{ type: 'command', command: 'agy-post' }] }] });
+  const post = (await hooksOf('antigravity')).find(h => h.command === 'agy-post');
+  assert.equal(post.source, 'user');
+  await act({ type: 'hook.remove', harness: 'antigravity', ref: post.ref, expect: post });
+  agy = JSON.parse(await readFile(agyFile, 'utf8'));
+  assert.equal(agy.user, undefined);
+  assert.equal(agy['coding-agents'].Stop[0].command, 'agy-stop');
+
+  // 文件损坏时拒绝写入，原内容不变
+  await writeFile(agyFile, '{ broken');
+  await assert.rejects(() => act({ type: 'hook.save', harness: 'antigravity', group: 'user', hook: { event: 'Stop', command: 'x' } }), /解析 JSON 配置失败/);
+  assert.equal(await readFile(agyFile, 'utf8'), '{ broken');
 });
 
 test('Claude Code 命令配置为 reclaude：按其账号配置目录读写，插件记录也从该目录读取', async t => {

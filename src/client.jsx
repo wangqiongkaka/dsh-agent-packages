@@ -5,6 +5,7 @@ import { ConfirmBar, IconButton, LogPanel } from './client-ui.jsx';
 import { SkillsView } from './client-skills.jsx';
 import { McpView, newMcpForm } from './client-mcp.jsx';
 import { PluginsView } from './client-plugins.jsx';
+import { HooksView, newHookForm } from './client-hooks.jsx';
 import { RulesView } from './client-rules.jsx';
 import styles from './client.css';
 
@@ -49,6 +50,7 @@ const inPicked = picked => row => picked.some(h => row.harnesses[h]);
 const TABS = [
   { id: 'skills', label: 'Skills', count: (s, p) => s.skills.rows.filter(inPicked(p)).length, attention: () => 0 },
   { id: 'mcp', label: 'MCP', count: (s, p) => s.mcp.rows.filter(inPicked(p)).length, attention: () => 0 },
+  { id: 'hooks', label: 'Hooks', count: (s, p) => p.reduce((sum, h) => sum + (s.hooks[h]?.length ?? 0), 0), attention: () => 0 },
   { id: 'plugins', label: '插件', count: (s, p) => s.plugins.plugins.filter(row => !row.builtin && inPicked(p)(row)).length, attention: () => 0 },
   { id: 'rules', label: '规则', count: s => s.instructions.snippets.length, attention: s => HARNESS_IDS.filter(h => ['modified', 'missing', 'symlink'].includes(s.instructions.harnesses[h].status)).length },
 ];
@@ -144,8 +146,9 @@ function harnessStrip(state, tab) {
     value: tab === 'skills' ? h.skillsDir
       : tab === 'mcp' ? (h.mcpFile || '没有 MCP 配置文件')
         : tab === 'plugins' ? (h.supportsPlugins ? `${h.command} plugin` : '没有插件机制')
+          : tab === 'hooks' ? (h.hooksFile || '没有 hooks 机制')
           : h.instructionsFile,
-    mono: tab === 'mcp' ? Boolean(h.mcpFile) : tab === 'plugins' ? h.supportsPlugins : true,
+    mono: tab === 'mcp' ? Boolean(h.mcpFile) : tab === 'plugins' ? h.supportsPlugins : tab === 'hooks' ? Boolean(h.hooksFile) : true,
   }));
   if (tab === 'rules') items.push({ key: 'store', title: '片段存储', value: state.instructions.snippetsFile, mono: true });
   return items;
@@ -167,6 +170,7 @@ export function PackagesPage() {
   // 所选的端记在本机浏览器里，下次打开沿用
   const [picked, setPicked] = useState(loadPicked);
   const [mcpForm, setMcpForm] = useState(null);
+  const [hookForm, setHookForm] = useState(null);
   const [ruleDrafts, setRuleDrafts] = useState({});
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -338,6 +342,7 @@ export function PackagesPage() {
               {tab === 'rules' ? <PathsMenu items={harnessStrip(state, tab)} /> : <HarnessPicker items={harnessStrip(state, tab)} picked={picked} onChange={setPicked} />}
               {tab !== 'rules' && <Button variant="outline" disabled={busy} title="重新读取 4 端本机配置" onClick={() => void refresh()}>刷新</Button>}
               {tab === 'mcp' && <Button variant="primary" disabled={busy || Boolean(mcpForm)} onClick={() => setMcpForm(newMcpForm(state, picked))}>添加 MCP</Button>}
+              {tab === 'hooks' && <Button variant="primary" disabled={busy || Boolean(hookForm)} onClick={() => setHookForm(newHookForm(picked))}>添加 Hook</Button>}
               {tab === 'rules' && (
                 <Button variant="primary" disabled={busy || Boolean(ruleDrafts.__new__)} onClick={() => setRuleDrafts(prev => ({ ...prev, __new__: { title: '', content: '' } }))}>新建片段</Button>
               )}
@@ -345,6 +350,7 @@ export function PackagesPage() {
           </div>
           {tab === 'skills' && <SkillsView ctx={ctx} />}
           {tab === 'mcp' && <McpView ctx={ctx} form={mcpForm} setForm={setMcpForm} />}
+          {tab === 'hooks' && <HooksView ctx={ctx} form={hookForm} setForm={setHookForm} />}
           {tab === 'plugins' && <PluginsView ctx={ctx} />}
           {tab === 'rules' && <RulesView ctx={ctx} drafts={ruleDrafts} setDrafts={setRuleDrafts} />}
 
