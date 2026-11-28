@@ -321,8 +321,8 @@
   grid-template-columns: subgrid;
   align-items: center;
   column-gap: 12px;
-  min-height: 60px;
-  padding: 8px 10px 8px 14px;
+  min-height: 44px;
+  padding: 4px 10px 4px 14px;
   border-top: 1px solid var(--ap-row-line);
 }
 .ap-matrix > .ap-pkg-card:hover { background: color-mix(in srgb, var(--ap-text) 2.5%, transparent); }
@@ -732,7 +732,7 @@
   .ap-matrix { display: flex; flex-direction: column; }
   .ap-col-head { display: none; }
   .ap-matrix-group { display: flex; }
-  .ap-matrix-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; padding: 10px 12px; }
+  .ap-matrix-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; padding: 6px 12px; }
   .ap-matrix-row > .ap-cells { grid-column: 1 / -1; grid-row: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
   .ap-cell { width: auto; }
   .ap .ap-switch { width: 100%; height: 38px; margin: 0; gap: 5px; }

@@ -167,7 +167,7 @@ components:
 
 矩阵是三列网格（信息 / 4 端 / 行末动作；没有行末动作的视图如插件为两列），每行用 `subgrid` 继承列宽；有行末动作的视图把动作列固定为 40px（Skills 一个图标；规则视图 104px），使同一视图里的多个矩阵端列对齐。表单和规则视图是「主区 + 侧栏」：主区 `flex: 999 1 320–520px`、侧栏 `flex: 1 1 240–280px`，放不下时侧栏落到下方。
 
-间距节奏为 4 / 6 / 8 / 12 / 16 / 20px；行高约 60px，行内上下 8px、左 14px。
+间距节奏为 4 / 6 / 8 / 12 / 16 / 20px；条目行紧凑：最小行高 44px，行内上下 4px、左 14px（窄屏上下 6px）；内容多时随内容撑高。
 
 ## Elevation & Depth
 
@@ -270,7 +270,7 @@ components:
    - 行末「编辑」只改一个端（`mcp.save` 的 `mode: 'edit'`，服务端要求恰好一个已有该 key 的端）：默认第一个所选且有该 key 的端，该 key 在多端都有时表单顶部「修改哪一端」单选切换，切换后底稿换成那一端的配置；没有「写入到」与「按端不同」。写回时保留该端原有的未建模字段（如 `alwaysLoad`），其他端不动。主按钮「保存到 X」。表单右侧「将写入」显示写入内容（与服务端同一份渲染函数 `src/mcp-render.mjs`，Codex 以 TOML 示意）。
    - 平铺列表按 key 排序。展开行逐字段对比所选端（传输方式、命令、参数、地址、环境变量、其他字段），不同的字段高亮；环境变量只显示变量名，不在页面显示值。行末图标固定顺序：「编辑」「添加到其他端」（单端视图再加「移除」，先确认；多端视图移除点该端格子）；某行已在所有可写端都有时，「添加到其他端」位置留同宽空位，各行图标列对齐。新增表单默认勾选所选端里可写入 MCP 的端，都不可写时勾选全部可写端。
    - 页面不提示「各端配置是否一致」，只在展开对比里高亮不同的字段。
-3. **Hooks**：各端事件名与命令都不同（如 Claude Code 的 `UserPromptSubmit` 与 Antigravity 的 `PreInvocation`），不跨端对比。按所选的端分组，每组标题为端名与条数；每行一条 hook：标题为事件名，后跟匹配规则（matcher），下方为「来源 · 命令 · 超时」，展开看完整命令与所在文件。搜索匹配事件、匹配规则、命令与来源。
+3. **Hooks**：各端事件名与命令都不同（如 Claude Code 的 `UserPromptSubmit` 与 Antigravity 的 `PreInvocation`），不跨端对比。按所选的端分组，每组标题为端名与条数，各组默认收起，标题右侧「展开 / 收起」（同内置插件组的写法，展开状态只在本次页面有效）；有搜索词时各组自动展开并隐藏该按钮；DSH 原生标题旁写「没有 hooks 机制。」，不可展开；每行一条 hook：标题为事件名，后跟匹配规则（matcher），下方为「来源 · 命令 · 超时」，展开看完整命令与所在文件。搜索匹配事件、匹配规则、命令与来源。
    - 增删改只针对用户级配置：工具栏「添加 Hook」一次写入一个端（端单选；事件可填或从该端常用事件里选；匹配规则、命令、超时；Antigravity 另有「来源名」，可选已有组或新建，默认 `user`）。用户配置的行末有「编辑」「删除」（删除先确认）；插件自带的 hooks 只读，行末留空。服务端 `hook.save`（无 `ref` 为新增，带 `ref` 与 `expect` 为修改）/ `hook.remove`：按 ref（来源组、事件、列表序号、组内序号）定位并核对命令，配置在别处变过就拒绝并提示刷新；修改保留该条其他字段（如 `statusMessage`、`commandWindows`），事件或匹配规则变了就移到对应分组；同事件同匹配规则的新 hook 并进已有分组，Antigravity 无匹配规则时直接放一条；删空的分组、事件、Antigravity 来源组一并清理；Claude Code `settings.json` 其他设置原样保留；文件损坏时拒绝写入；原子写入。修改后 Codex 可能要求重新信任该 hook（`config.toml` 的 `hooks.state` 记录了哈希）。
    - 来源：Claude Code 账号目录 `settings.json` 的 `hooks`；Codex `~/.codex/hooks.json`；Antigravity `~/.gemini/config/hooks.json`（外层是来源名，如 `coding-agents`，来源列写该名字）；DSH 原生没有 hooks 机制。用户配置的来源列写「用户配置」。
    - 插件自带的 hooks 只列各端已启用的插件（启用判断同 Skills），来源写「插件 X」：取插件清单（Claude Code `.claude-plugin/plugin.json`，Codex 先 `.codex-plugin/` 再 `.claude-plugin/`，Antigravity 根目录 `plugin.json`）的 `hooks` 字段，可为文件路径、路径数组或直接写在清单里；没有该字段时用默认文件（`hooks/hooks.json`，Antigravity 另含根目录 `hooks.json`）。列表项可以是 `{ matcher, hooks: [...] }` 分组，也可以直接是一条 hook；MCP 工具型 hook 显示为「MCP 工具 server · tool」。项目级 hooks（各项目目录里的配置）不列。

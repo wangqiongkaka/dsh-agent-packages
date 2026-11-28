@@ -155,12 +155,21 @@ export function HooksView({ ctx, form, setForm }) {
         {picked.map(harnessId => {
           const meta = state.harnesses.find(item => item.id === harnessId);
           const hooks = (state.hooks[harnessId] ?? []).map((hook, index) => ({ ...hook, index })).filter(match);
+          // 按端折叠，默认收起；有搜索词时自动展开，看得到匹配的条目
+          const groupKey = `hooks-group:${harnessId}`;
+          const open = Boolean(expanded[groupKey]) || Boolean(needle);
+          if (!meta.hooksFile) {
+            return <MatrixGroup key={harnessId} title={harnessLabel(harnessId)}><span className="ap-group-note">没有 hooks 机制。</span></MatrixGroup>;
+          }
           return (
             <Fragment key={harnessId}>
-              <MatrixGroup title={harnessLabel(harnessId)} count={meta.hooksFile ? hooks.length : null} />
-              {!meta.hooksFile ? <p className="ap-matrix-empty">没有 hooks 机制。</p>
-                : hooks.length ? hooks.map(hook => renderHook(harnessId, hook))
-                  : <p className="ap-matrix-empty">{needle ? '没有符合条件的 hook。' : '没有 hook。'}</p>}
+              <MatrixGroup title={harnessLabel(harnessId)} count={hooks.length}>
+                {!needle && (
+                  <button type="button" className="ap-link-btn" aria-expanded={open} aria-label={`${open ? '收起' : '展开'} ${harnessLabel(harnessId)} 的 hooks`} onClick={() => toggleExpanded(groupKey)}>{open ? '收起' : '展开'}</button>
+                )}
+              </MatrixGroup>
+              {open && (hooks.length ? hooks.map(hook => renderHook(harnessId, hook))
+                : <p className="ap-matrix-empty">{needle ? '没有符合条件的 hook。' : '没有 hook。'}</p>)}
             </Fragment>
           );
         })}

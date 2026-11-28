@@ -435,6 +435,18 @@ try {
   // 3b. Hooks：只读，按所选端分组；DSH 原生没有 hooks 机制；展开看完整命令与所在文件
   await page.getByRole('tab', { name: /Hooks/ }).click();
   const hookRow = page.locator('.ap-pkg-card', { hasText: 'PreToolUse' });
+  // 按端折叠，默认收起；标题仍显示条数；搜索时自动展开
+  const hookGroup = name => page.getByRole('button', { name: `展开 ${name} 的 hooks` });
+  await hookGroup('Claude Code').waitFor();
+  assert.equal(await page.locator('.ap-pkg-card').count(), 0, '默认收起，不列条目');
+  await page.getByPlaceholder('搜索名称').fill('agy-hook');
+  await page.locator('.ap-pkg-card', { hasText: 'PreInvocation' }).waitFor();
+  assert.equal(await hookRow.count(), 0, '搜索只列匹配的条目');
+  await page.getByPlaceholder('搜索名称').fill('');
+  assert.equal(await page.locator('.ap-pkg-card').count(), 0, '清空搜索恢复收起');
+  await page.screenshot({ path: 'artifacts/packages-hooks-collapsed.png', fullPage: true });
+  await hookGroup('Claude Code').click();
+  await hookGroup('Antigravity').click();
   await hookRow.waitFor();
   assert.match(await hookRow.innerText(), /Skill[\s\S]*用户配置 · echo skill-used · 超时 5s/);
   assert.match(await page.locator('.ap-pkg-card', { hasText: 'PreInvocation' }).innerText(), /coding-agents · node agy-hook\.js/);
