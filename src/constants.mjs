@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 export { ENDPOINT, HEADER_KEY, PLUGIN_ID, HARNESS_IDS, HARNESS_META } from './shared.mjs';
 
 function resolveConfigPath(raw, home) {
@@ -25,6 +25,14 @@ export function resolveClaudeCodePaths(home, explicitConfigDir = '') {
     pluginsDir: join(configDir, 'plugins'),
     instructionsFile: join(configDir, 'CLAUDE.md'),
   };
+}
+
+// DSH 的配置按 profile 组合（profiles/<名字>/cordis.yml + 同目录 cordis.patch.yml），<DSH_HOME>/cordis.patch.yml 作为全局补丁也会加载
+// （改动后 DSH 立即热重载）。DSH 后台进程的工作目录就是当前 profile 根目录；不在 DSH 里运行时按桌面端
+export function dshProfileDir(dshHome, explicit = '') {
+  if (explicit) return resolve(explicit);
+  const cwd = process.cwd();
+  return dirname(cwd) === join(dshHome, 'profiles') ? cwd : join(dshHome, 'profiles', 'desktop');
 }
 
 export function resolveHarnessPaths(options = {}) {
@@ -56,6 +64,9 @@ export function resolveHarnessPaths(options = {}) {
     dsh: {
       skillsDir: join(dshHome, 'skills'),
       mcpFile: null,
+      // DSH 原生的 MCP 由自带的 dsh-mcp-client 插件提供，每台服务器是补丁里的一条配置；页面只读。
+      // 两层补丁都会加载：<DSH_HOME>/cordis.patch.yml（全局）与当前 profile 的 cordis.patch.yml
+      mcpReadFiles: [join(dshHome, 'cordis.patch.yml'), join(dshProfileDir(dshHome, options.dshProfileDir), 'cordis.patch.yml')],
       mcpFormat: 'none',
       instructionsFile: join(dshHome, 'AGENTS.md'),
     },

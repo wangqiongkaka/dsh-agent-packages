@@ -78,7 +78,7 @@ function McpForm({ ctx, initial, editing, onClose }) {
   // 编辑只改一个端；添加时 key 已在所选端存在就不能保存（不覆盖、不同步）
   const existing = state.mcp.rows.find(row => row.key === draft.key.trim());
   const taken = editing ? [] : draft.harnesses.filter(h => existing?.harnesses[h]);
-  const present = editing ? HARNESS_IDS.filter(h => draft.row.harnesses[h]) : [];
+  const present = editing ? state.harnesses.filter(h => h.supportsMcp && draft.row.harnesses[h.id]).map(h => h.id) : [];
   const switchTarget = h => setDraft(draftFromSpec(draft.key, draft.row.harnesses[h].spec, [h], { baseHarness: h, row: draft.row }));
   const save = () => run(editing
     ? { type: 'mcp.save', mode: 'edit', key: draft.key.trim(), harnesses: draft.harnesses, spec }
@@ -210,7 +210,7 @@ function McpForm({ ctx, initial, editing, onClose }) {
                     />
                     <span>
                       <b>{h.label}</b>
-                      <small>{!h.supportsMcp ? '没有可写入的 MCP 配置文件' : existing?.harnesses[h.id] ? '已有该 key，请用编辑修改' : '将新增'}</small>
+                      <small>{!h.supportsMcp ? (h.mcpReadOnly ? 'DSH 原生暂只支持查看' : '没有可写入的 MCP 配置文件') : existing?.harnesses[h.id] ? '已有该 key，请用编辑修改' : '将新增'}</small>
                     </span>
                   </label>
                 );
@@ -283,6 +283,7 @@ export function McpView({ ctx, form, setForm }) {
   const multi = picked.length > 1;
   const rows = state.mcp.rows.filter(row => picked.some(h => row.harnesses[h]) && (!needle || row.key.toLowerCase().includes(needle)));
   const writableSet = new Set(state.harnesses.filter(h => h.supportsMcp).map(h => h.id));
+  const readOnlyReason = h => (state.harnesses.find(item => item.id === h)?.mcpReadOnly ? `${harnessLabel(h)} 暂只支持查看` : `${harnessLabel(h)} 没有可写入的 MCP 配置文件`);
   const errors = Object.entries(state.mcp.errors ?? {}).filter(([h]) => picked.includes(h));
 
   // 移除：从某端配置删掉这个 key；页面不做跨端同步，写入其他端用「编辑」
@@ -292,8 +293,8 @@ export function McpView({ ctx, form, setForm }) {
   };
 
   const openEdit = row => {
-    // 编辑只改一个端：默认第一个所选且有该 key 的端，表单里可切换到其他已有该 key 的端
-    const base = picked.find(h => row.harnesses[h]) ?? HARNESS_IDS.find(h => row.harnesses[h]);
+    // 编辑只改一个可写端：默认第一个所选且有该 key 的可写端，表单里可切换到其他已有该 key 的可写端
+    const base = picked.find(h => row.harnesses[h] && writableSet.has(h));
     setForm({ editing: true, initial: draftFromSpec(row.key, row.harnesses[base].spec, [base], { baseHarness: base, row }) });
   };
 
@@ -310,6 +311,8 @@ export function McpView({ ctx, form, setForm }) {
     }
     const open = Boolean(expanded[`mcp:${row.key}`]);
     const only = picked[0];
+    // 只在所选端里有可写的该 key 时才能编辑，避免改到当前没在看的端
+    const editable = picked.some(h => row.harnesses[h] && writableSet.has(h));
     return (
       <article key={row.key} className="ap-matrix-row ap-pkg-card">
         <div className="ap-row-main">
@@ -328,19 +331,23 @@ export function McpView({ ctx, form, setForm }) {
               label: `${harnessLabel(h)}：${row.harnesses[h] ? specSummary(row.harnesses[h].spec) : writableSet.has(h) ? '没有，要写入该端请用「编辑」' : '没有'}`,
               hint: '点击移除',
               inert: writableSet.has(h) && !row.harnesses[h],
-              disabledReason: writableSet.has(h) ? '' : `${harnessLabel(h)} 没有可写入的 MCP 配置文件`,
+              disabledReason: writableSet.has(h) ? '' : readOnlyReason(h),
               busy: pendingKey === `mcp:${row.key}:${h}`,
               onToggle: () => remove(row, h),
             }))}
           />
         ) : <span />}
         <div className="ap-pkg-actions">
-          <IconButton icon="edit" label={`编辑 ${row.key}`} disabled={busy} onClick={() => openEdit(row)} />
+          {/* 只读端（DSH 原生）没有编辑与移除，留同宽空位保持图标列对齐 */}
+          {editable
+            ? <IconButton icon="edit" label={`编辑 ${row.key}`} disabled={busy} onClick={() => openEdit(row)} />
+            : <span className="ap-icon-slot" aria-hidden="true" />}
           {/* 没有可添加的端时留同宽空位，各行图标列对齐 */}
           {[...writableSet].some(h => !row.harnesses[h])
             ? <IconButton icon="copy" label={`把 ${row.key} 添加到其他端`} disabled={busy || Boolean(form)} onClick={() => addElsewhere(row)} />
             : <span className="ap-icon-slot" aria-hidden="true" />}
-          {!multi && (
+          {!multi && !writableSet.has(only) && <span className="ap-icon-slot" aria-hidden="true" />}
+          {!multi && writableSet.has(only) && (
             <IconButton
               icon="trash"
               label={`从 ${harnessLabel(only)} 移除 ${row.key}`}
@@ -371,7 +378,7 @@ export function McpView({ ctx, form, setForm }) {
         </div>
       ) : (
         <div className="ap-empty">
-          <p>{needle ? '没有符合条件的 MCP。' : picked.some(h => writableSet.has(h)) ? `${picked.map(harnessLabel).join('、')} 还没有 MCP。` : `${picked.map(harnessLabel).join('、')} 没有 MCP 配置文件。`}</p>
+          <p>{needle ? '没有符合条件的 MCP。' : `${picked.map(harnessLabel).join('、')} 还没有 MCP。`}</p>
         </div>
       )}
     </>

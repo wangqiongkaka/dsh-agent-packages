@@ -77,6 +77,10 @@ try {
   await mkdir(join(agyDir, 'plugins', 'tidy'), { recursive: true });
   await writeFile(join(agyDir, 'plugins', 'tidy', 'plugin.json'), '{"name":"tidy","version":"1.0.1"}');
 
+  // —— DSH 原生的 MCP：cordis.patch.yml 里一条 dsh-mcp-client 配置（只读）
+  await mkdir(join(dshHome, 'profiles', 'desktop'), { recursive: true });
+  await writeFile(join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml'), "- insert:\n    - id: mcp-codegraph\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: codegraph\n        transport: stdio\n        command: codegraph\n        args: [serve, --mcp]\n");
+
   // —— Hooks：Claude 用户配置一条；Antigravity 按来源名分组一条
   await writeFile(join(claudeDir, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Skill', hooks: [{ type: 'command', command: 'echo skill-used', timeout: 5 }] }] } }));
   await writeFile(join(agyDir, 'hooks.json'), JSON.stringify({ 'coding-agents': { PreInvocation: [{ command: 'node agy-hook.js', timeout: 30 }] } }));
@@ -285,6 +289,18 @@ try {
   assert.equal((await readCodexMcpServers(join(codexDir, 'config.toml')))['multi-env'].env.MODE, 'fast');
   assert.equal((await readJsonMcpServers(join(agyDir, 'mcp_config.json')))['multi-env'].env.MODE, 'safe');
   await page.screenshot({ path: 'artifacts/packages-mcp.png', fullPage: true });
+  // DSH 原生只读：格子显示已有但不可点；只看 DSH 时没有编辑与移除，只能「添加到其他端」
+  const dshCell = sw(row('codegraph'), 'DSH 原生');
+  assert.equal(await dshCell.isDisabled(), true);
+  assert.match(await dshCell.getAttribute('aria-label'), /暂只支持查看/);
+  assert.equal(await dshCell.getAttribute('aria-checked'), 'true');
+  await pickOnly('DSH 原生');
+  await row('codegraph').waitFor();
+  assert.equal(await page.getByRole('button', { name: '编辑 codegraph' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: /移除 codegraph/ }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: '把 codegraph 添加到其他端' }).count(), 1);
+  await page.screenshot({ path: 'artifacts/packages-mcp-dsh.png', fullPage: true });
+  await pickAll();
   // 只看 Claude Code：没有状态格，行末「编辑」「移除」；移除前确认
   await pickOnly('Claude Code');
   assert.equal(await page.locator('.ap-matrix .ap-cells').count(), 0);

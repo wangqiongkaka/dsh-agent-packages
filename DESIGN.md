@@ -257,7 +257,9 @@ components:
 
 1. **Skills**：只读。行 = 4 端 Skills 目录与各端已启用插件的 `skills/` 目录里出现过的 Skill 名称（按名称合并，不单独分组；同一端 Skills 目录里已有同名项时以目录为准）。插件启用状态取自各端记录：Claude Code `settings.json` 的 `enabledPlugins`、Codex `config.toml` 插件段的 `enabled`、Antigravity `config/config.json` 的 `plugins.<名称>.enabled`，没有记录视为启用；停用插件的 Skill 不列。来自插件的条目在展开详情与格子标签里写明「插件 X」。平铺列表按名称排序。格子标签写明实体目录或软链指向。安装、同步与删除由用户在各端手工处理。
    - 展开后显示路径（插件来的写「插件 X · 路径」，失效软链在路径后注明）；失效软链保留「失效软链」徽章，多端视图格子显示 ✕；单端和多端视图均可展开。
-2. **MCP**：行 = 3 端 MCP 配置里出现过的 Server key（Codex `config.toml`、Claude Code `.claude.json`、Antigravity `mcp_config.json`）。DSH 原生列恒为不可用（没有可写入的 MCP 配置文件）。
+2. **MCP**：行 = 4 端 MCP 配置里出现过的 Server key（Codex `config.toml`、Claude Code `.claude.json`、Antigravity `mcp_config.json`、DSH 原生的两层 `cordis.patch.yml`）。
+   - DSH 原生只读：MCP 由 DSH 自带的 `@deepseek-ai/dsh-mcp-client` 插件提供，DSH 会加载两层补丁：全局 `<DSH_HOME>/cordis.patch.yml` 与当前 profile 的 `<DSH_HOME>/profiles/<名字>/cordis.patch.yml`（改动后 DSH 立即热重载；profile 取 DSH 后台进程工作目录，不在 DSH 里运行时按 `profiles/desktop`），两份都读，全局在前、profile 在后，同名时后者覆盖。每台服务器是补丁里 `- insert:` 下一条 `name: '@deepseek-ai/dsh-mcp-client'` 的配置，key 取 `config.serverName`（`stdio` 读 command / args / env / cwd，`streamable-http` 读 url / headers；`!!js` 表达式按原文显示，不执行）。用 `yaml` 库解析（构建时打进服务端包）；文件不存在视为没有，解析失败在列表上方报读取错误。DSH 格子显示已有但不可点（「DSH 原生 暂只支持查看」）；只看 DSH 时行末没有「编辑」「移除」，只能「添加到其他端」；添加表单里 DSH 卡片不可勾选。服务端写入沿用 `mcpFile` 判断，DSH 没有 `mcpFile`，编辑、移除一律拒绝。
+   - 「编辑」只对所选端里有该 key 的可写端开放，避免改到当前没在看的端。
    - 移除：点亮的格子点击后行内确认，从该端配置移除这个 key（`mcp.remove`，局部修改，不动其他条目）。没有该 key 的端不能点亮，写入其他端用「编辑」勾选。
    - 「添加 MCP」表单手工填写（key、传输方式、命令与参数或 URL、Key-Value 环境变量、写入哪些端），写入时翻译成各端格式（command / args / env / url / headers 互通，环境变量引用 `${KEY}` 与 Codex `env_vars` 互转）。端卡片写明「将新增」；key 已在某个勾选的端存在时卡片标「已有该 key，请用编辑修改」、右侧报错并禁用保存，服务端 `mcp.save`（`mode: 'add'`，缺省即按 add 处理）同样拒绝。环境变量每行可切换「各端相同 / 按端不同」：按端不同时每个勾选的端各填一个值（如 `HINDSIGHT_MCP_HARNESS`），保存时按端发送各自的定义（`specs`）。主按钮「添加到 N 端」。
    - 行末「添加到其他端」（复制图标，只在还有没这个 key 的可写端时出现）：打开添加表单，key 锁定，用第一个所选且有该 key 的端的配置预填（保存前可修改），默认勾选还没有该 key 的可写端，已有该 key 的端不能勾选；保存走 `mode: 'add'`，不覆盖已有的端。

@@ -6,6 +6,8 @@ import {
   upsertCodexMcpServer,
   upsertJsonMcpServer,
 } from './config-editors.mjs';
+import { readFile } from 'node:fs/promises';
+import { parse as parseYaml } from 'yaml';
 import { HARNESS_IDS, HARNESS_META } from './shared.mjs';
 import { renderMcpForHarness as render } from './mcp-render.mjs';
 
@@ -15,7 +17,44 @@ export function mcpHarnesses(harnessPaths) {
   return HARNESS_IDS.filter(h => harnessPaths[h]?.mcpFile);
 }
 
+// 可读的端：有 MCP 配置文件的端，加上 DSH 原生（只读，配置在 cordis.patch.yml）
+function readableHarnesses(harnessPaths) {
+  return HARNESS_IDS.filter(h => harnessPaths[h]?.mcpFile || harnessPaths[h]?.mcpReadFiles?.length);
+}
+
+// DSH 原生：每台服务器是 cordis.patch.yml 里一条 @deepseek-ai/dsh-mcp-client 插件配置，key 取 serverName。
+// !!js 标签（如 !!js process.env.TOKEN）按原文保留为文本，不执行
+const JS_TAG = { tag: 'tag:yaml.org,2002:js', resolve: source => `!!js ${source}` };
+export async function readDshMcpServers(file) {
+  let text;
+  try { text = await readFile(file, 'utf8'); } catch (error) {
+    if (error?.code === 'ENOENT') return {};
+    throw error;
+  }
+  let ops;
+  try { ops = parseYaml(text, { customTags: [JS_TAG] }); } catch (error) {
+    throw new Error(`解析 ${file} 失败：${error.message}`);
+  }
+  const servers = {};
+  for (const op of Array.isArray(ops) ? ops : []) {
+    for (const entry of Array.isArray(op?.insert) ? op.insert : []) {
+      const config = entry?.config;
+      if (entry?.name !== '@deepseek-ai/dsh-mcp-client' || typeof config?.serverName !== 'string') continue;
+      const { serverName, transport, ...raw } = config;
+      // streamable-http 用 url，stdio 用 command；transport 不进对比字段
+      servers[serverName] = transport === 'streamable-http' ? { ...raw, url: raw.url ?? '' } : raw;
+    }
+  }
+  return servers;
+}
+
 async function readServers(target) {
+  if (!target.mcpFile) {
+    // 全局补丁在前、profile 补丁在后；同名时后者覆盖（DSH 本身会让后加载的同名服务器报错）
+    const merged = {};
+    for (const file of target.mcpReadFiles) Object.assign(merged, await readDshMcpServers(file));
+    return merged;
+  }
   return target.mcpFormat === 'toml' ? readCodexMcpServers(target.mcpFile) : readJsonMcpServers(target.mcpFile);
 }
 
@@ -51,7 +90,7 @@ const specKey = spec => JSON.stringify({
 export async function listMcp(harnessPaths) {
   const rows = new Map();
   const errors = {};
-  for (const harnessId of mcpHarnesses(harnessPaths)) {
+  for (const harnessId of readableHarnesses(harnessPaths)) {
     let servers = {};
     try { servers = await readServers(harnessPaths[harnessId]); } catch (error) {
       errors[harnessId] = error.message;
