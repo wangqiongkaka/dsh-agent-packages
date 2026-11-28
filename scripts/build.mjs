@@ -13,6 +13,8 @@ const serverOptions = {
   format: 'esm',
   target: 'node22',
   external: ['@deepseek-ai/*'],
+  // 打包进来的 CJS 依赖（如 yaml）会 require('process')，ESM 产物里需提供真正的 require，否则 DSH 加载时报 Dynamic require
+  banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
   sourcemap: true,
 };
 
