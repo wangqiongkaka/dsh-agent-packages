@@ -28,7 +28,7 @@ async function makeSkill(dir, name) {
   await writeFile(join(dir, name, 'SKILL.md'), `---\nname: ${name}\n---\n`);
 }
 
-test('Skills：只读，按名称合并 4 端；各端副本不同标为不一致，失效软链标出；页面不再同步或删除', async t => {
+test('Skills：按名称合并 4 端；各端副本不同标为不一致，失效软链标出；没有开关与删除', async t => {
   const { homeDir, service } = await setup(t, 'ap-skills-');
   const claudeSkills = join(homeDir, '.claude', 'skills');
   await makeSkill(claudeSkills, 'notes');
@@ -49,6 +49,48 @@ test('Skills：只读，按名称合并 4 端；各端副本不同标为不一�
 
   await assert.rejects(() => service.action({ type: 'skill.toggle', name: 'notes', harness: 'codex', on: true }), /不支持的操作类型/);
   assert.equal(await exists(join(homeDir, '.codex', 'skills', 'notes')), false);
+});
+
+test('Skills 同步：只加不删，在没有的端建软链指向实体目录；已有的端不覆盖，失效软链替换，单端失败不影响其他端', async t => {
+  const { homeDir, dshHome, service } = await setup(t, 'ap-skill-sync-');
+  const { readlink, realpath, symlink } = await import('node:fs/promises');
+  const claudeSkills = join(homeDir, '.claude', 'skills');
+  const codexSkills = join(homeDir, '.codex', 'skills');
+  const agySkills = join(homeDir, '.gemini', 'config', 'skills');
+  await makeSkill(claudeSkills, 'notes');
+  await makeSkill(codexSkills, 'notes');
+  await writeFile(join(claudeSkills, 'notes', 'SKILL.md'), 'claude 自己的副本');
+  await mkdir(agySkills, { recursive: true });
+  await symlink(join(homeDir, 'missing'), join(agySkills, 'notes'));
+  // DSH 的 skills 路径被一个普通文件占住，让这一端失败
+  await writeFile(join(dshHome, 'skills'), 'not a dir');
+
+  const before = (await service.state()).skills.rows.find(r => r.name === 'notes');
+  assert.equal(before.source, await realpath(join(codexSkills, 'notes')), '同步源按端顺序取第一个实体目录');
+
+  const result = await service.action({ type: 'skill.sync', name: 'notes', harnesses: ['claude-code', 'antigravity', 'dsh'] });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.steps.map(s => [s.harness, s.status]), [['claude-code', 'error'], ['antigravity', 'ok'], ['dsh', 'error']]);
+  assert.match(result.steps[0].detail, /已有「notes」，不覆盖/);
+  assert.match(result.message, /有 2 端同步失败，已同步到 Antigravity/);
+  assert.equal(await readFile(join(claudeSkills, 'notes', 'SKILL.md'), 'utf8'), 'claude 自己的副本', '已有的端不动');
+  assert.equal(await readlink(join(agySkills, 'notes')), before.source, '失效软链换成指向同步源');
+  assert.equal(result.state.skills.rows.find(r => r.name === 'notes').harnesses.antigravity.broken, false);
+
+  await rm(join(dshHome, 'skills'));
+  const ok = await service.action({ type: 'skill.sync', name: 'notes', harnesses: ['dsh'] });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.message, '已把「notes」同步到 DSH 原生');
+  assert.equal(await readlink(join(dshHome, 'skills', 'notes')), before.source, '没有 Skills 目录时自动创建');
+
+  await assert.rejects(() => service.action({ type: 'skill.sync', name: '../notes', harnesses: ['dsh'] }), /本机没有名为/);
+  // 中文、带空格的目录名照常同步
+  await makeSkill(codexSkills, '写作 助手');
+  assert.equal((await service.action({ type: 'skill.sync', name: '写作 助手', harnesses: ['dsh'] })).ok, true);
+  assert.equal(await readlink(join(dshHome, 'skills', '写作 助手')), await realpath(join(codexSkills, '写作 助手')));
+  await assert.rejects(() => service.action({ type: 'skill.sync', name: 'notes', harnesses: ['nope'] }), /不支持的 Harness/);
+  await assert.rejects(() => service.action({ type: 'skill.sync', name: 'notes', harnesses: [] }), /至少选择一个/);
+  await assert.rejects(() => service.action({ type: 'skill.sync', name: 'ghost', harnesses: ['dsh'] }), /本机没有名为「ghost」/);
 });
 
 test('MCP：添加按所选端跨格式写入，已存在则拒绝；编辑只改一个端并保留未建模字段；格子只能移除，不再同步', async t => {
@@ -313,6 +355,16 @@ test('Skills：一并列出各端已启用插件自带的 Skill，按名称合�
   assert.equal(helper.harnesses.antigravity.plugin, 'tidy');
   assert.equal(helper.harnesses.codex.plugin, '', 'Skills 目录里的同名项优先');
   assert.equal(helper.harnesses['claude-code'].path, join(tidyDir, 'skills', 'tidy-helper'));
+
+  // 同步：插件带来的条目不能作同步源，也不会被覆盖；同名行里有 Skills 目录的条目时仍可从它同步
+  assert.equal(helper.source, await (await import('node:fs/promises')).realpath(join(homeDir, '.codex', 'skills', 'tidy-helper')));
+  const mixed = await service.action({ type: 'skill.sync', name: 'tidy-helper', harnesses: ['dsh', 'claude-code'] });
+  assert.deepEqual(mixed.steps.map(s => [s.harness, s.status]), [['dsh', 'ok'], ['claude-code', 'error']]);
+  assert.match(mixed.steps[1].detail, /已有「tidy-helper」（插件 tidy），不覆盖/);
+  await makeSkill(join(tidyDir, 'skills'), 'tidy-only');
+  assert.equal((await service.state()).skills.rows.find(r => r.name === 'tidy-only').source, '');
+  await assert.rejects(() => service.action({ type: 'skill.sync', name: 'tidy-only', harnesses: ['codex'] }), /只来自插件/);
+  assert.equal(await exists(join(homeDir, '.codex', 'skills', 'tidy-only')), false);
 });
 
 test('Hooks：只读列出三端用户配置与已启用插件的 hooks；插件清单指定的文件优先；Antigravity 按来源名分组；停用插件不列', async t => {

@@ -168,7 +168,29 @@ try {
   assert.equal(await row('notes').getByRole('img', { name: /^Claude Code：实体目录 / }).count(), 1);
   assert.equal(await row('notes').getByRole('img', { name: 'Codex：没有' }).count(), 1);
   assert.equal(await row('tidy-helper').getByRole('img', { name: /^Claude Code：插件 tidy · / }).count(), 1);
+  // 同步到其他端：只加不删；插件带来的、4 端都有的 Skill 没有同步入口
+  assert.equal(await row('tidy-helper').getByRole('button', { name: /同步到其他端/ }).count(), 0, '插件 Skill 不能同步');
+  assert.equal(await row('shared-a').getByRole('button', { name: /同步到其他端/ }).count(), 0, '4 端都有时不显示');
+  assert.equal(await row('stale').getByRole('button', { name: /同步到其他端/ }).count(), 0, '只有失效软链时没有同步源');
+  await row('notes').getByRole('button', { name: '把 notes 同步到其他端' }).click();
+  const syncPanel = page.getByRole('group', { name: '把 notes 同步到其他端' });
+  assert.match(await syncPanel.innerText(), /建软链指向 .*\/\.claude\/skills\/notes/);
+  assert.equal(await syncPanel.getByRole('checkbox', { name: /Claude Code/ }).isDisabled(), true, '已有的端不能勾选');
+  for (const name of [/Codex/, /Antigravity/, /DSH 原生/]) assert.equal(await syncPanel.getByRole('checkbox', { name }).isChecked(), true, '默认勾选还没有的端');
+  await page.screenshot({ path: 'artifacts/packages-skills-sync.png', fullPage: true });
+  await page.setViewportSize({ width: 585, height: 1000 });
+  await page.screenshot({ path: 'artifacts/packages-skills-sync-narrow.png', fullPage: true });
+  await page.setViewportSize({ width: 1360, height: 1000 });
+  await syncPanel.getByRole('checkbox', { name: /DSH 原生/ }).uncheck();
+  await syncPanel.getByRole('button', { name: '同步到 2 端' }).click();
+  await notice(/已把「notes」同步到 Codex、Antigravity/);
+  assert.equal(await syncPanel.count(), 0, '成功后收起面板');
+  assert.equal(await row('notes').getByRole('img', { name: /^Codex：软链 → .*\/\.claude\/skills\/notes$/ }).count(), 1);
+  assert.equal(await row('notes').getByRole('img', { name: 'DSH 原生：没有' }).count(), 1, '没勾选的端不动');
+  assert.equal(await exists(join(dshHome, 'skills', 'notes')), false);
   await page.screenshot({ path: 'artifacts/packages-skills.png', fullPage: true });
+  // 关掉提示条，下面的吸顶检查按原来的列表位置滚动
+  await page.getByRole('button', { name: '关闭提示' }).click();
   // 表头吸顶：页面往下滚后，标题与端名列头停在视口顶部
   await page.setViewportSize({ width: 1360, height: 360 });
   await page.evaluate(() => window.scrollTo(0, 240));
@@ -413,6 +435,18 @@ try {
   // 3b. Hooks：只读，按所选端分组；DSH 原生没有 hooks 机制；展开看完整命令与所在文件
   await page.getByRole('tab', { name: /Hooks/ }).click();
   const hookRow = page.locator('.ap-pkg-card', { hasText: 'PreToolUse' });
+  // 按端折叠，默认收起；标题仍显示条数；搜索时自动展开
+  const hookGroup = name => page.getByRole('button', { name: `展开 ${name} 的 hooks` });
+  await hookGroup('Claude Code').waitFor();
+  assert.equal(await page.locator('.ap-pkg-card').count(), 0, '默认收起，不列条目');
+  await page.getByPlaceholder('搜索名称').fill('agy-hook');
+  await page.locator('.ap-pkg-card', { hasText: 'PreInvocation' }).waitFor();
+  assert.equal(await hookRow.count(), 0, '搜索只列匹配的条目');
+  await page.getByPlaceholder('搜索名称').fill('');
+  assert.equal(await page.locator('.ap-pkg-card').count(), 0, '清空搜索恢复收起');
+  await page.screenshot({ path: 'artifacts/packages-hooks-collapsed.png', fullPage: true });
+  await hookGroup('Claude Code').click();
+  await hookGroup('Antigravity').click();
   await hookRow.waitFor();
   assert.match(await hookRow.innerText(), /Skill[\s\S]*用户配置 · echo skill-used · 超时 5s/);
   assert.match(await page.locator('.ap-pkg-card', { hasText: 'PreInvocation' }).innerText(), /coding-agents · node agy-hook\.js/);

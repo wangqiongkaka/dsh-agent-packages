@@ -323,8 +323,8 @@
   grid-template-columns: subgrid;
   align-items: center;
   column-gap: 12px;
-  min-height: 60px;
-  padding: 8px 10px 8px 14px;
+  min-height: 44px;
+  padding: 4px 10px 4px 14px;
   border-top: 1px solid var(--ap-row-line);
 }
 .ap-matrix > .ap-pkg-card:hover { background: color-mix(in srgb, var(--ap-text) 2.5%, transparent); }
@@ -454,6 +454,18 @@
   border-radius: 9px;
   font-size: 13px;
 }
+.ap-sync-panel {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 10px;
+  margin: 8px 0 4px 18px;
+  padding: 10px 12px;
+  border: 1px solid var(--ap-line);
+  border-radius: 9px;
+  font-size: 13px;
+}
+.ap-sync-panel p { margin: 0; overflow-wrap: anywhere; }
+.ap-sync-panel .ap-actions { justify-content: flex-end; }
 .ap-confirm p { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 .ap-confirm .ap-actions { margin-left: auto; }
 .ap-row-error { flex-direction: column; align-items: stretch; background: color-mix(in srgb, var(--ap-error) 6%, transparent); }
@@ -729,6 +741,7 @@
   .ap-matrix { display: flex; flex-direction: column; }
   .ap-col-head { display: none; }
   .ap-matrix-group { display: flex; }
+  /* 右侧内边距 6px：给行末图标按钮向外扩 6px 的可点区域留位置 */
   .ap-matrix-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; padding: 8px 6px 6px 12px; }
   .ap-matrix-row > .ap-cells { grid-column: 1 / -1; grid-row: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
   .ap-cell { width: auto; }
@@ -745,7 +758,8 @@
   .ap-cell-static .ap-cell-label { color: var(--ap-muted); }
   /* 带状态文字的只读格（规则「各端文件」）：图形 + 状态文字 + 端名三层，给足高度不挤压 */
   .ap-matrix-row > .ap-cells .ap-cell-static:has(.ap-cell-caption) { height: 52px; }
-  .ap-confirm, .ap-row-error, .ap-row-detail { margin-left: 0; padding-left: 0; }
+  .ap-confirm, .ap-row-error, .ap-row-detail, .ap-sync-panel { margin-left: 0; }
+  .ap-confirm, .ap-row-error, .ap-row-detail { padding-left: 0; }
   .ap-confirm, .ap-row-error { padding-left: 12px; }
   /* 环境变量行：变量名一行；值与删除按钮同行；「按端不同」链接靠到变量名那行右端（两行，不增高度） */
   .ap-kv-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "key acts" "val val"; row-gap: 6px; align-items: center; }

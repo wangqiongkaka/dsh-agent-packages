@@ -1,6 +1,6 @@
-import { readdir, readlink, realpath } from 'node:fs/promises';
+import { mkdir, readdir, readlink, realpath, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { HARNESS_IDS } from './shared.mjs';
+import { HARNESS_IDS, HARNESS_META } from './shared.mjs';
 
 async function scanSkillsDir(dir) {
   let entries;
@@ -51,9 +51,45 @@ export async function listSkills(harnessPaths, pluginDirs = {}) {
     const reals = new Set(present.map(item => item.real));
     return {
       ...row,
+      source: syncSource(row),
       consistent: reals.size <= 1,
       complete: HARNESS_IDS.every(h => row.harnesses[h] && !row.harnesses[h].broken),
     };
   }).sort((a, b) => a.name.localeCompare(b.name));
   return { rows: list, errors };
+}
+
+// 同步源：只取各端 Skills 目录里能用的条目（插件带来的不算），优先实体目录；没有则返回 ''
+function syncSource(row) {
+  const usable = Object.values(row.harnesses).filter(item => !item.broken && !item.plugin && item.real);
+  return (usable.find(item => !item.isSymlink) ?? usable[0])?.real ?? '';
+}
+
+// 只加不删：在还没有该 Skill 的端建软链指向同步源；已有的端（含插件带来的）拒绝，失效软链只删这条死链后重建。
+// 返回逐端 steps，单端失败不影响其他端
+export async function syncSkill({ harnessPaths, pluginDirs, name, harnesses }) {
+  if (!Array.isArray(harnesses) || !harnesses.length) throw new Error('至少选择一个要同步到的端');
+  const bad = harnesses.find(h => !HARNESS_IDS.includes(h));
+  if (bad) throw new Error(`不支持的 Harness：${bad}`);
+  // name 只认本机扫描到的目录名（不含路径分隔符、不会是 ..），拼进目标路径前不会越出 Skills 目录
+  const row = (await listSkills(harnessPaths, pluginDirs)).rows.find(item => item.name === name);
+  if (!row) throw new Error(`本机没有名为「${name}」的 Skill`);
+  if (!row.source) throw new Error(`「${name}」只来自插件或都是失效软链，没有可同步的源目录；需要在其他端使用请在该端安装插件`);
+  const steps = [];
+  for (const harness of [...new Set(harnesses)]) {
+    const label = HARNESS_META[harness].label;
+    const entry = row.harnesses[harness];
+    const dest = join(harnessPaths[harness].skillsDir, name);
+    try {
+      if (entry && !entry.broken) throw new Error(`${label} 已有「${name}」${entry.plugin ? `（插件 ${entry.plugin}）` : ''}，不覆盖`);
+      if (entry?.plugin) throw new Error(`${label} 的「${name}」来自插件 ${entry.plugin}，请在该端处理插件`);
+      if (entry?.broken) await rm(dest, { force: true });
+      await mkdir(harnessPaths[harness].skillsDir, { recursive: true });
+      await symlink(row.source, dest, 'dir');
+      steps.push({ harness, status: 'ok', detail: `已在 ${label} 建立软链 ${dest} → ${row.source}` });
+    } catch (error) {
+      steps.push({ harness, status: 'error', detail: error.message });
+    }
+  }
+  return { steps };
 }

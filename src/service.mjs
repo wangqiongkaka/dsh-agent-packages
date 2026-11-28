@@ -2,7 +2,7 @@ import { HARNESS_IDS, HARNESS_META, resolveClaudeCodePaths, resolveHarnessPaths 
 import { composeSnippets } from './shared.mjs';
 import { MODELED_KEYS } from './mcp-render.mjs';
 import { defaultExecFile } from './cli.mjs';
-import { listSkills } from './skills.mjs';
+import { listSkills, syncSkill } from './skills.mjs';
 import { listMcp, mcpHarnesses, removeMcp, saveMcp } from './mcp.mjs';
 import { PLUGIN_HARNESSES, listPlugins, pluginSkillDirs } from './plugins.mjs';
 import { hooksFiles, listHooks, removeHook, saveHook } from './hooks.mjs';
@@ -22,6 +22,7 @@ function serializeSkills({ rows, errors }) {
     errors,
     rows: rows.map(row => ({
       name: row.name,
+      source: row.source,
       consistent: row.consistent,
       complete: row.complete,
       harnesses: Object.fromEntries(Object.entries(row.harnesses).map(([h, item]) => [h, {
@@ -132,6 +133,21 @@ export class PackageManagerService {
     const done = async (message, steps = [], ok = true) => ({ ok, message, steps, state: await this.state() });
 
     switch (input.type) {
+      case 'skill.sync': {
+        let steps;
+        try {
+          const harnessPaths = await currentPaths();
+          ({ steps } = await syncSkill({ harnessPaths, pluginDirs: await pluginSkillDirs(harnessPaths), name: input.name, harnesses: input.harnesses }));
+        } catch (error) {
+          throw new HttpError(400, error.message);
+        }
+        const failed = steps.filter(step => step.status === 'error').length;
+        const okLabels = steps.filter(step => step.status === 'ok').map(step => label(step.harness)).join('、');
+        return done(failed
+          ? `「${input.name}」有 ${failed} 端同步失败${okLabels ? `，已同步到 ${okLabels}` : ''}，请查看执行记录`
+          : `已把「${input.name}」同步到 ${okLabels}`, steps, !failed);
+      }
+
       case 'mcp.remove': {
         const harness = harnessOf(input.harness);
         try {
