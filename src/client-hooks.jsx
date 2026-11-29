@@ -7,8 +7,10 @@ const EVENT_SUGGESTIONS = {
   'claude-code': ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'SessionStart', 'SessionEnd', 'Stop', 'SubagentStart', 'SubagentStop', 'Notification', 'PreCompact'],
   codex: ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'SessionStart', 'Stop', 'SubagentStart', 'SubagentStop'],
   antigravity: ['PreInvocation', 'PostInvocation', 'PreToolUse', 'PostToolUse', 'Stop'],
+  // DSH 官方 hooks 桥接支持的事件
+  dsh: ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'SessionStart', 'Stop', 'SubagentStart', 'SubagentStop'],
 };
-const HOOK_HARNESSES = ['codex', 'claude-code', 'antigravity'];
+const HOOK_HARNESSES = ['codex', 'claude-code', 'antigravity', 'dsh'];
 
 // 新增时一次一个端；编辑时端与 Antigravity 来源名锁定，只改事件、匹配规则、命令与超时
 function HookForm({ ctx, initial, onClose }) {
@@ -153,20 +155,15 @@ export function HooksView({ ctx, form, setForm }) {
       {form && !form.ref && <HookForm key="new" ctx={ctx} initial={form} onClose={() => setForm(null)} />}
       <div className="ap-list ap-matrix ap-matrix-act is-two">
         {picked.map(harnessId => {
-          const meta = state.harnesses.find(item => item.id === harnessId);
           const hooks = (state.hooks[harnessId] ?? []).map((hook, index) => ({ ...hook, index })).filter(match);
           // 按端折叠，默认收起；有搜索词时自动展开，看得到匹配的条目
           const groupKey = `hooks-group:${harnessId}`;
           const open = Boolean(expanded[groupKey]) || Boolean(needle);
-          if (!meta.hooksFile) {
-            return <MatrixGroup key={harnessId} title={harnessLabel(harnessId)}><span className="ap-group-note">没有 hooks 机制。</span></MatrixGroup>;
-          }
           return (
             <Fragment key={harnessId}>
-              <MatrixGroup title={harnessLabel(harnessId)} count={hooks.length}>
-                {!needle && (
-                  <button type="button" className="ap-link-btn" aria-expanded={open} aria-label={`${open ? '收起' : '展开'} ${harnessLabel(harnessId)} 的 hooks`} onClick={() => toggleExpanded(groupKey)}>{open ? '收起' : '展开'}</button>
-                )}
+              <MatrixGroup title={harnessLabel(harnessId)} count={hooks.length} open={open} onToggle={needle ? undefined : () => toggleExpanded(groupKey)}>
+                {/* DSH 的桥接插件只在启动时读一次 hooks.json */}
+                {harnessId === 'dsh' && <span className="ap-group-note">改后重启 DSH 生效</span>}
               </MatrixGroup>
               {open && (hooks.length ? hooks.map(hook => renderHook(harnessId, hook))
                 : <p className="ap-matrix-empty">{needle ? '没有符合条件的 hook。' : '没有 hook。'}</p>)}

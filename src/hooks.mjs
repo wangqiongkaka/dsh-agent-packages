@@ -86,13 +86,13 @@ const PLUGIN_DEFAULTS = {
   antigravity: ['hooks.json', 'hooks/hooks.json'],
 };
 
-// 各端用户级 hooks 文件；DSH 原生没有 hooks 机制
+// 各端用户级 hooks 文件；DSH 原生由官方桥接插件 @deepseek-ai/dsh-hooks-claude-code 读 <DSH_HOME>/hooks.json（Claude Code 格式，启动时读一次）
 export function hooksFiles(harnessPaths) {
   return {
     codex: join(dirname(harnessPaths.codex.mcpFile), 'hooks.json'),
     'claude-code': join(harnessPaths['claude-code'].configDir, 'settings.json'),
     antigravity: join(dirname(harnessPaths.antigravity.pluginsDir), 'hooks.json'),
-    dsh: null,
+    dsh: join(harnessPaths.dshHome, 'hooks.json'),
   };
 }
 
@@ -101,6 +101,7 @@ export async function listHooks(harnessPaths) {
   const files = hooksFiles(harnessPaths);
   const result = Object.fromEntries(HARNESS_IDS.map(h => [h, []]));
   result['claude-code'].push(...flattenHooks((await readJson(files['claude-code']))?.hooks, { source: '用户配置', file: files['claude-code'] }, { editable: true }));
+  result.dsh.push(...flattenHooks(eventsOf(await readJson(files.dsh)), { source: '用户配置', file: files.dsh }, { editable: true }));
   result.codex.push(...flattenHooks(eventsOf(await readJson(files.codex)), { source: '用户配置', file: files.codex }, { editable: true }));
   // Antigravity 的 hooks.json 外层多一级来源名（如 coding-agents、impeccable）
   for (const [name, events] of Object.entries((await readJson(files.antigravity)) ?? {})) {
@@ -120,7 +121,7 @@ export async function listHooks(harnessPaths) {
 
 // —— 增删改（只写用户级配置）——
 
-export const HOOK_HARNESSES = ['codex', 'claude-code', 'antigravity'];
+export const HOOK_HARNESSES = ['codex', 'claude-code', 'antigravity', 'dsh'];
 const EVENT_RE = /^[A-Za-z][A-Za-z0-9_]*$/;
 const GROUP_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const label = h => HARNESS_META[h]?.label ?? h;
@@ -202,7 +203,7 @@ export async function saveHook({ harnessPaths, harness, group, ref, expect, hook
       if (ref.hi === -1) events[ref.event][ref.gi] = { ...hook, ...(oldMatcher ? { matcher: oldMatcher } : {}) };
       else entry.hooks[ref.hi] = hook;
       await writeFileAtomic(file, JSON.stringify(data, null, 2) + '\n');
-      return { detail: `已修改 ${label(harness)} 的 ${next.event} hook（${file}）` };
+      return { detail: `已修改 ${label(harness)} 的 ${next.event} hook（${file}）${harness === 'dsh' ? '，重启 DSH 后生效' : ''}` };
     }
     detach(events, ref);
     cleanup(harness, data, events, ref.event, targetGroup);
@@ -213,7 +214,7 @@ export async function saveHook({ harnessPaths, harness, group, ref, expect, hook
   const container = harness === 'antigravity' ? (isObj(data[targetGroup].hooks) ? data[targetGroup].hooks : data[targetGroup]) : data.hooks;
   attach(harness, container, next, hook);
   await writeFileAtomic(file, JSON.stringify(data, null, 2) + '\n');
-  return { detail: `已${ref ? '修改' : '新增'} ${label(harness)} 的 ${next.event} hook（${file}）` };
+  return { detail: `已${ref ? '修改' : '新增'} ${label(harness)} 的 ${next.event} hook（${file}）${harness === 'dsh' ? '，重启 DSH 后生效' : ''}` };
 }
 
 export async function removeHook({ harnessPaths, harness, ref, expect }) {
@@ -223,5 +224,5 @@ export async function removeHook({ harnessPaths, harness, ref, expect }) {
   detach(events, ref);
   cleanup(harness, data, events, ref.event, group);
   await writeFileAtomic(file, JSON.stringify(data, null, 2) + '\n');
-  return { detail: `已删除 ${label(harness)} 的 ${ref.event} hook（${file}）` };
+  return { detail: `已删除 ${label(harness)} 的 ${ref.event} hook（${file}）${harness === 'dsh' ? '，重启 DSH 后生效' : ''}` };
 }

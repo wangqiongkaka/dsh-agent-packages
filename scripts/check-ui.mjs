@@ -432,11 +432,11 @@ try {
   await row('browser').waitFor();
   await page.screenshot({ path: 'artifacts/packages-plugins.png', fullPage: true });
 
-  // 3b. Hooks：只读，按所选端分组；DSH 原生没有 hooks 机制；展开看完整命令与所在文件
+  // 3b. Hooks：按所选端分组；DSH 原生读 ~/.dsh/hooks.json，提示改后重启；展开看完整命令与所在文件
   await page.getByRole('tab', { name: /Hooks/ }).click();
   const hookRow = page.locator('.ap-pkg-card', { hasText: 'PreToolUse' });
   // 按端折叠，默认收起；标题仍显示条数；搜索时自动展开
-  const hookGroup = name => page.getByRole('button', { name: `展开 ${name} 的 hooks` });
+  const hookGroup = name => page.locator('.ap-matrix-group', { hasText: name }).getByRole('button', { expanded: false });
   await hookGroup('Claude Code').waitFor();
   assert.equal(await page.locator('.ap-pkg-card').count(), 0, '默认收起，不列条目');
   await page.getByPlaceholder('搜索名称').fill('agy-hook');
@@ -450,7 +450,7 @@ try {
   await hookRow.waitFor();
   assert.match(await hookRow.innerText(), /Skill[\s\S]*用户配置 · echo skill-used · 超时 5s/);
   assert.match(await page.locator('.ap-pkg-card', { hasText: 'PreInvocation' }).innerText(), /coding-agents · node agy-hook\.js/);
-  await page.getByText('没有 hooks 机制。').waitFor();
+  await page.locator('.ap-matrix-group', { hasText: 'DSH 原生' }).getByText('改后重启 DSH 生效').waitFor();
   assert.equal(await page.locator('.ap-matrix').getByRole('switch').count(), 0, 'Hooks 只读');
   await hookRow.getByRole('button', { name: 'PreToolUse', exact: true }).click();
   await hookRow.locator('.ap-code').getByText('echo skill-used').waitFor();

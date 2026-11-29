@@ -48,11 +48,20 @@ export function Glyph({ status }) {
 }
 
 // 分组标题行与数据行共用三列网格；第一个分组带端名表头，与标题同一行对齐（宽面板显示全称，窄面板显示简称）
-export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_IDS, children }) {
+export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_IDS, open, onToggle, children }) {
+  const heading = <>{title}{count != null && <span className="ap-group-count">{count}</span>}</>;
   return (
     <div className="ap-matrix-group">
       <div className="ap-group-title">
-        <h3>{title}{count != null && <span className="ap-group-count">{count}</span>}</h3>
+        {/* 传入 onToggle 时标题本身就是折叠按钮，样式同 RowToggle */}
+        <h3>{onToggle ? (
+          <button type="button" className="ap-row-toggle" aria-expanded={open} onClick={onToggle}>
+            <svg className="ap-row-chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+              <path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>{heading}</span>
+          </button>
+        ) : heading}</h3>
         {children}
       </div>
       {labels ? (

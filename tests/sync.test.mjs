@@ -368,7 +368,10 @@ test('Skills：一并列出各端已启用插件自带的 Skill，按名称合�
 });
 
 test('Hooks：只读列出三端用户配置与已启用插件的 hooks；插件清单指定的文件优先；Antigravity 按来源名分组；停用插件不列', async t => {
-  const { homeDir, service } = await setup(t, 'ap-hooks-');
+  const { homeDir, dshHome, service } = await setup(t, 'ap-hooks-');
+  // DSH：官方桥接读 <DSH_HOME>/hooks.json（Claude Code 格式）
+  await mkdir(dshHome, { recursive: true });
+  await writeFile(join(dshHome, 'hooks.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'bash', hooks: [{ type: 'command', command: 'dsh-pre' }] }] } }));
   const claudeDir = join(homeDir, '.claude');
   await seedPlugins(homeDir, claudeDir);
   await writeFile(join(claudeDir, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Skill', hooks: [{ type: 'command', command: 'echo pre', timeout: 5 }] }] } }));
@@ -394,16 +397,17 @@ test('Hooks：只读列出三端用户配置与已启用插件的 hooks；插件
   assert.deepEqual(brief(hooks['claude-code']), [['PreToolUse', 'Skill', '用户配置', 'echo pre', 5], ['Stop', '', '插件 tidy', 'tidy-stop', null]]);
   assert.deepEqual(brief(hooks.codex), [['Stop', '', '用户配置', 'codex-stop', 60], ['Interrupt', '', '插件 browser', 'MCP 工具 node_repl · turn_ended', null]]);
   assert.deepEqual(brief(hooks.antigravity), [['PreInvocation', '', 'coding-agents', 'agy-pre', 30]]);
-  assert.deepEqual(hooks.dsh, []);
+  assert.deepEqual(brief(hooks.dsh), [['PreToolUse', 'bash', '用户配置', 'dsh-pre', null]]);
+  assert.equal(hooks.dsh[0].editable, true);
   assert.equal(hooks['claude-code'][1].editable, false, '插件的 hook 不可编辑');
   assert.equal(hooks['claude-code'][1].ref, undefined);
   assert.equal(hooks['claude-code'][0].editable, true);
-  assert.equal(harnesses.find(h => h.id === 'dsh').hooksFile, null);
+  assert.equal(harnesses.find(h => h.id === 'dsh').hooksFile, join(dshHome, 'hooks.json'));
   assert.equal(harnesses.find(h => h.id === 'codex').hooksFile, join(homeDir, '.codex', 'hooks.json'));
 });
 
 test('Hooks 增删改：只写用户级配置，保留其他设置与字段，空分组清理；过期或插件的 hook 拒绝', async t => {
-  const { homeDir, service } = await setup(t, 'ap-hooks-edit-');
+  const { homeDir, dshHome, service } = await setup(t, 'ap-hooks-edit-');
   const claudeSettings = join(homeDir, '.claude', 'settings.json');
   await mkdir(join(homeDir, '.claude'), { recursive: true });
   await writeFile(claudeSettings, JSON.stringify({ theme: 'dark', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'old-stop', statusMessage: 'Saving', timeout: 10 }] }] } }));
@@ -441,7 +445,12 @@ test('Hooks 增删改：只写用户级配置，保留其他设置与字段，�
   const end = (await hooksOf('claude-code'))[0];
   await assert.rejects(() => act({ type: 'hook.remove', harness: 'claude-code', ref: end.ref, expect: { ...end, command: 'stale' } }), /已在别处被修改或删除/);
   await assert.rejects(() => act({ type: 'hook.save', harness: 'claude-code', hook: { event: 'Bad Event', command: 'x' } }), /事件名/);
-  await assert.rejects(() => act({ type: 'hook.save', harness: 'dsh', hook: { event: 'Stop', command: 'x' } }), /没有可写入的 hooks 配置/);
+  await assert.rejects(() => act({ type: 'hook.save', harness: 'gemini', hook: { event: 'Stop', command: 'x' } }), /不支持的 Harness/);
+
+  // DSH：hooks.json 不存在时新建（Claude Code 格式），提示重启生效
+  const dshSaved = await act({ type: 'hook.save', harness: 'dsh', hook: { event: 'Stop', command: 'dsh-stop' } });
+  assert.match(JSON.stringify(dshSaved), /重启 DSH 后生效/);
+  assert.deepEqual(JSON.parse(await readFile(join(dshHome, 'hooks.json'), 'utf8')), { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'dsh-stop' }] }] } });
 
   // Codex：hooks.json 不存在时新建
   await act({ type: 'hook.save', harness: 'codex', hook: { event: 'Stop', command: 'codex-stop', timeout: 60 } });

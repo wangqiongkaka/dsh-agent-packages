@@ -294,7 +294,6 @@
   font-size: 12px;
   cursor: pointer;
 }
-.ap-link-btn:hover:not(:disabled) { text-decoration: underline; }
 .ap-link-btn:disabled { opacity: 0.5; cursor: default; }
 
 /* ---------- 条目 × 4 端矩阵 ---------- */
@@ -436,7 +435,6 @@
   cursor: pointer;
   flex: 0 1 auto;
 }
-.ap-row-toggle:hover .ap-pkg-title { text-decoration: underline; text-underline-offset: 3px; }
 .ap-row-chevron { flex-shrink: 0; color: var(--ap-muted); transition: transform 150ms ease; }
 .ap-row-toggle[aria-expanded="true"] .ap-row-chevron { transform: rotate(90deg); }
 
