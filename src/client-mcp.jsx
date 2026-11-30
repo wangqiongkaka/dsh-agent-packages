@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { DSH_MCP_KEY_RE, isPlainObject } from './shared.mjs';
-import { renderMcpForHarness } from './mcp-render.mjs';
+import { formatTomlKey, renderMcpForHarness, serializeCodexMcpSection } from './mcp-render.mjs';
 import { HARNESS_IDS, IconButton, MatrixGroup, RowToggle, ToggleCells, harnessLabel } from './client-ui.jsx';
 
 const TRANSPORT_OPTIONS = [
@@ -50,32 +50,21 @@ function specFromDraft(draft, harnessId) {
 }
 
 // 「将写入」预览：与服务端同一份渲染函数；Codex 以 TOML 示意，DSH 原生以补丁条目的 config 示意，其余端为 JSON
-const tomlKey = key => (/^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key));
 // YAML 值用 JSON 字符串写法（也是合法 YAML），!!js 表达式原样输出
 const yamlValue = value => (typeof value === 'string' && value.startsWith('!!js ') ? value : JSON.stringify(value));
 function dshPreview(key, config) {
   const lines = ['config:', `  serverName: ${yamlValue(key)}`];
   for (const [field, value] of Object.entries(config)) {
     if (Array.isArray(value) && value.length) lines.push(`  ${field}:`, ...value.map(item => `    - ${yamlValue(item)}`));
-    else if (isPlainObject(value)) lines.push(`  ${field}:`, ...Object.entries(value).map(([k, v]) => `    ${tomlKey(k)}: ${yamlValue(v)}`));
+    else if (isPlainObject(value)) lines.push(`  ${field}:`, ...Object.entries(value).map(([k, v]) => `    ${formatTomlKey(k)}: ${yamlValue(v)}`));
     else lines.push(`  ${field}: ${Array.isArray(value) ? '[]' : yamlValue(value)}`);
   }
   return lines.join('\n');
 }
 function previewText(harnessId, key, config) {
   if (harnessId === 'dsh') return dshPreview(key, config);
-  if (harnessId !== 'codex') return `"${key}": ${JSON.stringify(config, null, 2)}`;
-  const table = `mcp_servers.${tomlKey(key)}`;
-  const lines = [`[${table}]`];
-  const tables = [];
-  for (const [field, value] of Object.entries(config)) {
-    if (isPlainObject(value)) {
-      tables.push(`\n[${table}.${tomlKey(field)}]\n${Object.entries(value).map(([k, v]) => `${tomlKey(k)} = ${JSON.stringify(v)}`).join('\n')}`);
-    } else {
-      lines.push(`${tomlKey(field)} = ${JSON.stringify(value)}`);
-    }
-  }
-  return lines.join('\n') + tables.join('\n');
+  if (harnessId === 'codex') return serializeCodexMcpSection(key, config);
+  return `"${key}": ${JSON.stringify(config, null, 2)}`;
 }
 
 function McpForm({ ctx, initial, editing, onClose }) {

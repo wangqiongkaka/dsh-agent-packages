@@ -9,6 +9,7 @@ import {
   removeCodexMcpServer,
   removeJsonMcpServer,
   renderMcpConfigForHarness,
+  serializeCodexMcpSection,
   upsertCodexMcpServer,
   upsertJsonMcpServer,
 } from '../src/config-editors.mjs';
@@ -167,4 +168,64 @@ test('renderMcpConfigForHarness 按不同 Harness 渲染并提示 Antigravity SS
   });
   assert.equal(agySse.warnings.length, 1);
   assert.match(agySse.warnings[0], /Streamable HTTP/);
+});
+
+test('Codex TOML 支持内联表、点分键、多行单引号数组、引号内 # 与注释表头并支持无损往返', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ap-toml-inline-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const tomlFile = join(dir, 'config.toml');
+  await writeFile(tomlFile, [
+    '[mcp_servers.api-to-mcp] # [note]',
+    'url = "http://127.0.0.1:8088/mcp"',
+    'http_headers = { Authorization = "Bearer a # b", "X-Api.Key" = \'sk-lit\\1\', } # 行尾注释',
+    'env_http_headers = { Authorization = "MY_TOKEN" }',
+    'empty_tbl = {}',
+    'http_headers.X-Extra = "yes"',
+    '',
+    '[mcp_servers.multiline]',
+    'command = "node"',
+    'args = [',
+    "  'serve', # 首项注释",
+    "  '--port=3000',",
+    ']',
+    'env = { MODE = "fast", RETRIES = 1_000 }',
+    '',
+  ].join('\n'));
+
+  const parsed = await readCodexMcpServers(tomlFile);
+  assert.equal(parsed['api-to-mcp'].url, 'http://127.0.0.1:8088/mcp');
+  assert.deepEqual(parsed['api-to-mcp'].http_headers, {
+    Authorization: 'Bearer a # b',
+    'X-Api.Key': 'sk-lit\\1',
+    'X-Extra': 'yes',
+  });
+  assert.deepEqual(parsed['api-to-mcp'].env_http_headers, { Authorization: 'MY_TOKEN' });
+  assert.deepEqual(parsed['api-to-mcp'].empty_tbl, {});
+  assert.deepEqual(parsed.multiline.args, ['serve', '--port=3000']);
+  assert.deepEqual(parsed.multiline.env, { MODE: 'fast', RETRIES: 1000 });
+
+  const serialized = serializeCodexMcpSection('nested-demo', {
+    url: 'http://127.0.0.1:8088/mcp',
+    http_headers: { Authorization: 'Bearer token', 'X-Api.Key': 'val' },
+    empty_obj: {},
+    extra_group: { nested: { flag: true } },
+  });
+  assert.match(serialized, /\[mcp_servers\.nested-demo\.http_headers\]/);
+  assert.match(serialized, /"X-Api\.Key" = "val"/);
+  assert.doesNotMatch(serialized, /empty_obj/);
+  assert.match(serialized, /nested = \{ flag = true \}/);
+
+  await upsertCodexMcpServer(tomlFile, 'api-to-mcp', {
+    url: 'http://127.0.0.1:9090/mcp',
+    http_headers: parsed['api-to-mcp'].http_headers,
+    env_http_headers: parsed['api-to-mcp'].env_http_headers,
+  });
+  const afterRoundTrip = await readCodexMcpServers(tomlFile);
+  assert.equal(afterRoundTrip['api-to-mcp'].url, 'http://127.0.0.1:9090/mcp');
+  assert.deepEqual(afterRoundTrip['api-to-mcp'].http_headers, {
+    Authorization: 'Bearer a # b',
+    'X-Api.Key': 'sk-lit\\1',
+    'X-Extra': 'yes',
+  });
+  assert.deepEqual(afterRoundTrip['api-to-mcp'].env_http_headers, { Authorization: 'MY_TOKEN' });
 });

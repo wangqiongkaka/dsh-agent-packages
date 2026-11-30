@@ -9,7 +9,7 @@ import {
 import { readFile } from 'node:fs/promises';
 import { isMap, isSeq, parseDocument, visit } from 'yaml';
 import { writeFileAtomic } from './store.mjs';
-import { DSH_MCP_KEY_RE, HARNESS_IDS, HARNESS_META } from './shared.mjs';
+import { DSH_MCP_KEY_RE, HARNESS_IDS, HARNESS_META, isPlainObject } from './shared.mjs';
 import { renderMcpForHarness as render } from './mcp-render.mjs';
 
 export const MCP_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]*$/;
@@ -147,11 +147,18 @@ async function readServers(target) {
 export function specFromRaw(raw = {}) {
   const env = {};
   const envRefs = Array.isArray(raw.env_vars) ? raw.env_vars.map(String) : [];
-  if (raw.env && typeof raw.env === 'object') {
+  if (isPlainObject(raw.env)) {
     for (const [key, value] of Object.entries(raw.env)) {
       const ref = /^(?:\$\{([A-Za-z_][A-Za-z0-9_]*)\}|!!js process\.env\.([A-Za-z_][A-Za-z0-9_]*)(?: \?\? '')?)$/.exec(String(value));
       if (ref && (ref[1] ?? ref[2]) === key) envRefs.push(key);
       else if (typeof value === 'string') env[key] = value;
+    }
+  }
+  const headers = {};
+  for (const source of [raw.headers, raw.http_headers]) {
+    if (!isPlainObject(source)) continue;
+    for (const [key, value] of Object.entries(source)) {
+      if (value !== undefined && value !== null && typeof value !== 'object') headers[key] = String(value);
     }
   }
   return {
@@ -161,7 +168,7 @@ export function specFromRaw(raw = {}) {
     url: typeof raw.url === 'string' ? raw.url : '',
     env,
     envRefs: [...new Set(envRefs)].sort(),
-    headers: { ...(raw.headers ?? {}), ...(raw.http_headers ?? {}) },
+    headers,
   };
 }
 
@@ -215,6 +222,13 @@ export async function removeMcp({ harnessPaths, key, harness }) {
 }
 
 function normalizeSpec(spec) {
+  const headers = {};
+  if (isPlainObject(spec?.headers)) {
+    for (const [key, value] of Object.entries(spec.headers)) {
+      const trimmed = key.trim();
+      if (trimmed && value !== undefined && value !== null && typeof value !== 'object') headers[trimmed] = String(value);
+    }
+  }
   return {
     transport: spec?.transport === 'http' ? 'http' : 'stdio',
     command: String(spec?.command ?? '').trim(),
@@ -222,7 +236,7 @@ function normalizeSpec(spec) {
     url: String(spec?.url ?? '').trim(),
     env: Object.fromEntries(Object.entries(spec?.env ?? {}).filter(([k, v]) => k.trim() && typeof v === 'string' && v !== '')),
     envRefs: (spec?.envRefs ?? []).map(String).filter(Boolean),
-    headers: spec?.headers ?? {},
+    headers,
   };
 }
 

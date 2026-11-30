@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { isPlainObject, writeFileAtomic } from './store.mjs';
+import { serializeCodexMcpSection } from './mcp-render.mjs';
 
-export { interpolateTemplate, renderMcpConfigForHarness } from './mcp-render.mjs';
+export { interpolateTemplate, renderMcpConfigForHarness, serializeCodexMcpSection } from './mcp-render.mjs';
 
 // ── JSON MCP 局部编辑器（Claude Code ~/.claude.json & Antigravity ~/.gemini/config/mcp_config.json）──
 
@@ -63,80 +64,118 @@ export async function removeJsonMcpServer(filePath, serverKey, options = {}) {
 
 // ── TOML 保留格式局部编辑器（Codex ~/.codex/config.toml）────────────────────────────────────────────
 
-function formatTomlKey(key) {
-  return /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
-}
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const BASIC_ESCAPES = { '"': '"', '\\': '\\', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+const BARE_KEY_RE = /^[A-Za-z0-9_-]+/;
+const NUMBER_RE = /^[+-]?\d(?:_?\d)*(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?$/;
 
-function formatTomlValue(value) {
-  if (typeof value === 'string') return JSON.stringify(value);
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (Array.isArray(value)) return `[${value.map(item => formatTomlValue(item)).join(', ')}]`;
-  throw new Error(`不支持的 TOML 值类型：${typeof value}`);
-}
+const skipInlineWs = (src, i) => {
+  while (i < src.length && (src[i] === ' ' || src[i] === '\t')) i++;
+  return i;
+};
 
-export function serializeCodexMcpSection(serverKey, config) {
-  const keySegment = formatTomlKey(serverKey);
-  const scalarLines = [];
-  const subTables = [];
-  for (const [field, value] of Object.entries(config)) {
-    if (value === undefined || value === null) continue;
-    if (isPlainObject(value)) {
-      const entries = Object.entries(value).filter(([, v]) => v !== undefined && v !== null);
-      if (entries.length) subTables.push([field, entries]);
+function skipWsAndComments(src, i) {
+  while (i < src.length) {
+    if (src[i] === ' ' || src[i] === '\t' || src[i] === '\r' || src[i] === '\n') {
+      i++;
+    } else if (src[i] === '#') {
+      while (i < src.length && src[i] !== '\n') i++;
     } else {
-      scalarLines.push(`${formatTomlKey(field)} = ${formatTomlValue(value)}`);
+      break;
     }
   }
-  const blocks = [[`[mcp_servers.${keySegment}]`, ...scalarLines].join('\n')];
-  for (const [subName, entries] of subTables) {
-    const lines = [`[mcp_servers.${keySegment}.${formatTomlKey(subName)}]`];
-    for (const [k, v] of entries) lines.push(`${formatTomlKey(k)} = ${formatTomlValue(v)}`);
-    blocks.push(lines.join('\n'));
+  return i;
+}
+
+function readTomlBasicString(src, start) {
+  let i = start + 1;
+  let value = '';
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '"') return { value, next: i + 1 };
+    if (ch === '\r' || ch === '\n') return null;
+    if (ch === '\\') {
+      const esc = src[i + 1];
+      if (!esc) return null;
+      if (esc in BASIC_ESCAPES) {
+        value += BASIC_ESCAPES[esc];
+        i += 2;
+        continue;
+      }
+      if (esc === 'u' || esc === 'U') {
+        const len = esc === 'u' ? 4 : 8;
+        const hex = src.slice(i + 2, i + 2 + len);
+        if (!new RegExp(`^[0-9a-fA-F]{${len}}$`).test(hex)) return null;
+        const cp = Number.parseInt(hex, 16);
+        if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return null;
+        value += String.fromCodePoint(cp);
+        i += 2 + len;
+        continue;
+      }
+      return null;
+    }
+    value += ch;
+    i++;
   }
-  return blocks.join('\n\n');
+  return null;
+}
+
+function readTomlLiteralString(src, start) {
+  let i = start + 1;
+  let value = '';
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === "'") return { value, next: i + 1 };
+    if (ch === '\r' || ch === '\n') return null;
+    value += ch;
+    i++;
+  }
+  return null;
+}
+
+function parseTomlKeySegment(src, start) {
+  if (src[start] === '"') return readTomlBasicString(src, start);
+  if (src[start] === "'") return readTomlLiteralString(src, start);
+  const match = BARE_KEY_RE.exec(src.slice(start));
+  return match ? { value: match[0], next: start + match[0].length } : null;
+}
+
+function parseTomlKeyPath(src, start) {
+  const segments = [];
+  let i = skipInlineWs(src, start);
+  while (i < src.length) {
+    const seg = parseTomlKeySegment(src, i);
+    if (!seg) return null;
+    segments.push(seg.value);
+    i = skipInlineWs(src, seg.next);
+    if (src[i] !== '.') break;
+    i = skipInlineWs(src, i + 1);
+    if (i >= src.length) return null;
+  }
+  return segments.length ? { segments, next: i } : null;
+}
+
+function assignNested(target, segments, value) {
+  if (!segments.length || segments.some(seg => UNSAFE_KEYS.has(seg))) return;
+  let curr = target;
+  for (let i = 0; i < segments.length - 1; i++) {
+    const seg = segments[i];
+    if (!isPlainObject(curr[seg])) curr[seg] = {};
+    curr = curr[seg];
+  }
+  curr[segments[segments.length - 1]] = value;
 }
 
 function parseSectionHeader(line) {
   const trimmed = line.trim();
   if (!trimmed.startsWith('[') || trimmed.startsWith('[[')) return null;
-  const closeIndex = trimmed.lastIndexOf(']');
-  if (closeIndex < 1) return null;
-  const trailing = trimmed.slice(closeIndex + 1).trim();
+  const parsed = parseTomlKeyPath(trimmed, 1);
+  if (!parsed) return null;
+  const end = skipInlineWs(trimmed, parsed.next);
+  if (trimmed[end] !== ']') return null;
+  const trailing = trimmed.slice(end + 1).trim();
   if (trailing && !trailing.startsWith('#')) return null;
-  const body = trimmed.slice(1, closeIndex).trim();
-  const segments = [];
-  let index = 0;
-  while (index < body.length) {
-    while (index < body.length && /\s/.test(body[index])) index++;
-    if (index >= body.length) break;
-    if (body[index] === '"' || body[index] === "'") {
-      const quote = body[index++];
-      let text = '';
-      while (index < body.length && body[index] !== quote) {
-        if (quote === '"' && body[index] === '\\' && index + 1 < body.length) {
-          text += body[index + 1];
-          index += 2;
-        } else {
-          text += body[index++];
-        }
-      }
-      if (body[index] !== quote) return null;
-      index++;
-      segments.push(text);
-    } else {
-      let start = index;
-      while (index < body.length && body[index] !== '.') index++;
-      const token = body.slice(start, index).trim();
-      if (!token) return null;
-      segments.push(token);
-    }
-    while (index < body.length && /\s/.test(body[index])) index++;
-    if (index < body.length) {
-      if (body[index] !== '.') return null;
-      index++;
-    }
-  }
-  return segments.length ? segments : null;
+  return parsed.segments;
 }
 
 function parseTomlSections(content) {
@@ -154,20 +193,77 @@ function parseTomlSections(content) {
   return { lines, sections };
 }
 
-function parseTomlPrimitive(raw) {
-  const cleaned = raw.replace(/\s+#.*$/, '').trim();
-  if (!cleaned) return undefined;
-  if (cleaned === 'true') return true;
-  if (cleaned === 'false') return false;
-  if (/^-?\d+(?:\.\d+)?$/.test(cleaned)) return Number(cleaned);
-  if (cleaned.startsWith('"') && cleaned.endsWith('"')) {
-    try { return JSON.parse(cleaned); } catch { return cleaned.slice(1, -1); }
+function tomlBracketDelta(line) {
+  let delta = 0;
+  let quote = '';
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (quote === '"' && ch === '\\') i++;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '#') break;
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '[' || ch === '{') delta++;
+    else if (ch === ']' || ch === '}') delta--;
   }
-  if (cleaned.startsWith("'") && cleaned.endsWith("'")) return cleaned.slice(1, -1);
-  if (cleaned.startsWith('[') && cleaned.endsWith(']')) {
-    try { return JSON.parse(cleaned); } catch { return cleaned; }
+  return delta;
+}
+
+function parseTomlValue(src, start) {
+  let i = skipInlineWs(src, start);
+  if (i >= src.length) return null;
+  const ch = src[i];
+  if (ch === '"') return readTomlBasicString(src, i);
+  if (ch === "'") return readTomlLiteralString(src, i);
+  if (ch === '[') {
+    const arr = [];
+    i = skipWsAndComments(src, i + 1);
+    while (i < src.length && src[i] !== ']') {
+      const item = parseTomlValue(src, i);
+      if (!item) return null;
+      arr.push(item.value);
+      i = skipWsAndComments(src, item.next);
+      if (src[i] === ',') {
+        i = skipWsAndComments(src, i + 1);
+      } else if (src[i] !== ']') {
+        return null;
+      }
+    }
+    return src[i] === ']' ? { value: arr, next: i + 1 } : null;
   }
-  return cleaned;
+  if (ch === '{') {
+    const obj = {};
+    i = skipWsAndComments(src, i + 1);
+    while (i < src.length && src[i] !== '}') {
+      const key = parseTomlKeyPath(src, i);
+      if (!key) return null;
+      i = skipInlineWs(src, key.next);
+      if (src[i] !== '=') return null;
+      const val = parseTomlValue(src, i + 1);
+      if (!val) return null;
+      assignNested(obj, key.segments, val.value);
+      i = skipWsAndComments(src, val.next);
+      if (src[i] === ',') {
+        i = skipWsAndComments(src, i + 1);
+      } else if (src[i] !== '}') {
+        return null;
+      }
+    }
+    return src[i] === '}' ? { value: obj, next: i + 1 } : null;
+  }
+  let end = i;
+  while (end < src.length && !',]}#\r\n'.includes(src[end])) end++;
+  const raw = src.slice(i, end).trim();
+  if (!raw) return null;
+  if (raw === 'true') return { value: true, next: end };
+  if (raw === 'false') return { value: false, next: end };
+  if (NUMBER_RE.test(raw)) {
+    const num = Number(raw.replaceAll('_', ''));
+    if (Number.isFinite(num)) return { value: num, next: end };
+  }
+  return { value: raw, next: end };
 }
 
 export async function readCodexMcpServers(filePath) {
@@ -183,18 +279,32 @@ export async function readCodexMcpServers(filePath) {
   for (const section of sections) {
     if (section.header[0] !== 'mcp_servers' || section.header.length < 2) continue;
     const serverName = section.header[1];
+    if (UNSAFE_KEYS.has(serverName) || section.header.slice(2).some(seg => UNSAFE_KEYS.has(seg))) continue;
     servers[serverName] ??= {};
-    const target = section.header.length === 2
-      ? servers[serverName]
-      : (servers[serverName][section.header[2]] ??= {});
+    let target = servers[serverName];
+    for (const seg of section.header.slice(2)) {
+      if (!isPlainObject(target[seg])) target[seg] = {};
+      target = target[seg];
+    }
     for (let i = section.start + 1; i < section.end; i++) {
-      const line = lines[i].trim();
-      if (!line || line.startsWith('#')) continue;
-      const eq = line.indexOf('=');
-      if (eq < 1) continue;
-      const key = line.slice(0, eq).trim().replace(/^["']|["']$/g, '');
-      const val = parseTomlPrimitive(line.slice(eq + 1));
-      if (val !== undefined) target[key] = val;
+      const trimmed = lines[i].trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      let stmt = lines[i];
+      let depth = tomlBracketDelta(stmt);
+      while (depth > 0 && i + 1 < section.end) {
+        i++;
+        stmt += `\n${lines[i]}`;
+        depth += tomlBracketDelta(lines[i]);
+      }
+      const key = parseTomlKeyPath(stmt, 0);
+      if (!key) continue;
+      const eqPos = skipInlineWs(stmt, key.next);
+      if (stmt[eqPos] !== '=') continue;
+      const val = parseTomlValue(stmt, eqPos + 1);
+      if (!val) continue;
+      const trailing = skipWsAndComments(stmt, val.next);
+      if (trailing < stmt.length) continue;
+      assignNested(target, key.segments, val.value);
     }
   }
   return servers;

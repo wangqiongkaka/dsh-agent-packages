@@ -160,3 +160,40 @@ export function renderMcpForHarness(harnessId, spec, existingRaw) {
   const extras = Object.fromEntries(Object.entries(existingRaw ?? {}).filter(([field]) => !MODELED_KEYS.includes(field)));
   return { ...config, ...extras };
 }
+
+export function formatTomlKey(key) {
+  return /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
+}
+
+function formatTomlValue(value) {
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (Array.isArray(value)) return `[${value.map(item => formatTomlValue(item)).join(', ')}]`;
+  if (isPlainObject(value)) {
+    const entries = Object.entries(value).filter(([, v]) => v !== undefined && v !== null);
+    return entries.length ? `{ ${entries.map(([k, v]) => `${formatTomlKey(k)} = ${formatTomlValue(v)}`).join(', ')} }` : '{}';
+  }
+  throw new Error(`不支持的 TOML 值类型：${typeof value}`);
+}
+
+export function serializeCodexMcpSection(serverKey, config) {
+  const keySegment = formatTomlKey(serverKey);
+  const scalarLines = [];
+  const subTables = [];
+  for (const [field, value] of Object.entries(config)) {
+    if (value === undefined || value === null) continue;
+    if (isPlainObject(value)) {
+      const entries = Object.entries(value).filter(([, v]) => v !== undefined && v !== null);
+      if (entries.length) subTables.push([field, entries]);
+    } else {
+      scalarLines.push(`${formatTomlKey(field)} = ${formatTomlValue(value)}`);
+    }
+  }
+  const blocks = [[`[mcp_servers.${keySegment}]`, ...scalarLines].join('\n')];
+  for (const [subName, entries] of subTables) {
+    const lines = [`[mcp_servers.${keySegment}.${formatTomlKey(subName)}]`];
+    for (const [k, v] of entries) lines.push(`${formatTomlKey(k)} = ${formatTomlValue(v)}`);
+    blocks.push(lines.join('\n'));
+  }
+  return blocks.join('\n\n');
+}

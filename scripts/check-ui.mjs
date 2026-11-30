@@ -57,6 +57,10 @@ try {
     '[mcp_servers.hindsight.env]',
     'HINDSIGHT_MCP_HARNESS = "codex"',
     '',
+    '[mcp_servers.api-to-mcp]',
+    'url = "http://127.0.0.1:8088/mcp"',
+    'http_headers = { Authorization = "Bearer demo-token", "X-Team" = "codex" }',
+    '',
     '[plugins."browser@openai-bundled"]',
     'enabled = true',
     '',
@@ -258,6 +262,22 @@ try {
   assert.equal(claudeJson.mcpServers.playwright.alwaysLoad, true);
   assert.deepEqual(claudeJson.mcpServers.playwright.args, ['@playwright/mcp@latest', '--headless']);
   assert.deepEqual((await readCodexMcpServers(join(codexDir, 'config.toml'))).playwright.args, ['@playwright/mcp@latest'], '编辑一端不改其他端');
+  // 编辑带内联表 http_headers 的 Codex HTTP MCP：「将写入」正确显示表结构，保存后不写坏
+  await page.getByRole('button', { name: '编辑 api-to-mcp' }).click();
+  const codexHttpPreview = await page.locator('.ap-form-side .ap-code').innerText();
+  assert.match(codexHttpPreview, /\[mcp_servers\.api-to-mcp\.http_headers\]/);
+  assert.match(codexHttpPreview, /Authorization = "Bearer demo-token"/);
+  assert.match(codexHttpPreview, /X-Team = "codex"/);
+  assert.doesNotMatch(codexHttpPreview, /0 = "\{"/);
+  await page.setViewportSize({ width: 585, height: 1000 });
+  await page.screenshot({ path: 'artifacts/packages-mcp-codex-http-edit.png', fullPage: true });
+  await page.setViewportSize({ width: 1360, height: 1000 });
+  await page.locator('#ap-mcp-url').fill('http://127.0.0.1:8089/mcp');
+  await page.locator('.ap-editor').getByRole('button', { name: '保存到 Codex' }).click();
+  await notice(/已把「api-to-mcp」写入 Codex$/);
+  const savedApiToMcp = (await readCodexMcpServers(join(codexDir, 'config.toml')))['api-to-mcp'];
+  assert.equal(savedApiToMcp.url, 'http://127.0.0.1:8089/mcp');
+  assert.deepEqual(savedApiToMcp.http_headers, { Authorization: 'Bearer demo-token', 'X-Team': 'codex' });
   // 展开：逐字段对比，参数一行高亮
   await row('playwright').getByRole('button', { name: 'playwright', exact: true }).click();
   assert.match(await row('playwright').locator('.ap-diff tr.is-diff').first().innerText(), /参数/);

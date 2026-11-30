@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PackageManagerService } from '../src/service.mjs';
 import { readCodexMcpServers, readJsonMcpServers } from '../src/config-editors.mjs';
+import { specFromRaw } from '../src/mcp.mjs';
 import { readHarnessClaudeCommand, readHarnessClaudeConfigDir } from '../src/claude-command.mjs';
 
 // 测试只用临时目录，避免经环境变量读到本机真实的 Claude / Codex 配置
@@ -169,6 +170,46 @@ test('MCP：添加按所选端跨格式写入，已存在则拒绝；编辑只�
   // 该端没有这个 key：不报错也不写文件
   const dsh = await service.action({ type: 'mcp.remove', key: 'Chrome-DevTools', harness: 'dsh' });
   assert.match(JSON.stringify(dsh), /无需操作/);
+});
+
+test('MCP：Codex 内联表 http_headers 与 env_http_headers 正确读取与写回，不按字符展开', async t => {
+  const { homeDir, service } = await setup(t, 'ap-codex-inline-headers-');
+  const codexFile = join(homeDir, '.codex', 'config.toml');
+  await mkdir(join(homeDir, '.codex'), { recursive: true });
+  await writeFile(codexFile, [
+    '[mcp_servers.api-to-mcp]',
+    'url = "http://127.0.0.1:8088/mcp"',
+    'http_headers = { Authorization = "Bearer demo-token", "X-Team" = "codex" }',
+    'env_http_headers = { Authorization = "API_KEY_ENV" }',
+    '',
+  ].join('\n'));
+
+  const state = await service.state();
+  const row = state.mcp.rows.find(r => r.key === 'api-to-mcp');
+  assert.ok(row?.harnesses.codex);
+  assert.deepEqual(row.harnesses.codex.spec.headers, { Authorization: 'Bearer demo-token', 'X-Team': 'codex' });
+  assert.deepEqual(row.harnesses.codex.extras, { env_http_headers: { Authorization: 'API_KEY_ENV' } });
+
+  await service.action({
+    type: 'mcp.save',
+    mode: 'edit',
+    key: 'api-to-mcp',
+    harnesses: ['codex'],
+    spec: { ...row.harnesses.codex.spec, url: 'http://127.0.0.1:9000/mcp' },
+  });
+
+  const savedToml = await readFile(codexFile, 'utf8');
+  assert.match(savedToml, /\[mcp_servers\.api-to-mcp\.http_headers\]/);
+  assert.match(savedToml, /Authorization = "Bearer demo-token"/);
+  assert.match(savedToml, /\[mcp_servers\.api-to-mcp\.env_http_headers\]/);
+  assert.doesNotMatch(savedToml, /^0 = "\{"$/m);
+
+  const reread = (await service.state()).mcp.rows.find(r => r.key === 'api-to-mcp').harnesses.codex;
+  assert.equal(reread.spec.url, 'http://127.0.0.1:9000/mcp');
+  assert.deepEqual(reread.spec.headers, { Authorization: 'Bearer demo-token', 'X-Team': 'codex' });
+  assert.deepEqual(reread.extras, { env_http_headers: { Authorization: 'API_KEY_ENV' } });
+
+  assert.deepEqual(specFromRaw({ url: 'http://127.0.0.1:8088/mcp', http_headers: '{ broken }' }).headers, {});
 });
 
 test('MCP：DSH 原生读两层 cordis.patch.yml；新增写 profile 补丁，编辑改条目所在文件，移除清掉两层；局部修改保留注释与其他配置', async t => {
