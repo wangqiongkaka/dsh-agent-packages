@@ -29,8 +29,8 @@ async function makeSkill(dir, name) {
   await writeFile(join(dir, name, 'SKILL.md'), `---\nname: ${name}\n---\n`);
 }
 
-test('Skills：按名称合并 4 端；各端副本不同标为不一致，失效软链标出；没有开关与删除', async t => {
-  const { homeDir, service } = await setup(t, 'ap-skills-');
+test('Skills：按名称合并 4 端；各端副本不同标为不一致，失效软链标出；保留 trashDir 并拒绝旧的 skill.toggle', async t => {
+  const { homeDir, dshHome, service } = await setup(t, 'ap-skills-');
   const claudeSkills = join(homeDir, '.claude', 'skills');
   await makeSkill(claudeSkills, 'notes');
   await makeSkill(claudeSkills, 'dup');
@@ -46,7 +46,7 @@ test('Skills：按名称合并 4 端；各端副本不同标为不一致，失�
   assert.equal(dup.harnesses.antigravity.broken, true);
   assert.equal(state.skills.rows.find(r => r.name === 'notes').complete, false);
   assert.equal('providedBy' in dup, false, '不再区分是否由插件提供');
-  assert.equal('trashDir' in state, false);
+  assert.equal(state.trashDir, join(dshHome, 'dsh-agent-packages', 'trash'));
 
   await assert.rejects(() => service.action({ type: 'skill.toggle', name: 'notes', harness: 'codex', on: true }), /不支持的操作类型/);
   assert.equal(await exists(join(homeDir, '.codex', 'skills', 'notes')), false);
@@ -92,6 +92,71 @@ test('Skills 同步：只加不删，在没有的端建软链指向实体目录�
   await assert.rejects(() => service.action({ type: 'skill.sync', name: 'notes', harnesses: ['nope'] }), /不支持的 Harness/);
   await assert.rejects(() => service.action({ type: 'skill.sync', name: 'notes', harnesses: [] }), /至少选择一个/);
   await assert.rejects(() => service.action({ type: 'skill.sync', name: 'ghost', harnesses: ['dsh'] }), /本机没有名为「ghost」/);
+});
+
+test('Skills 移除：软链与失效软链直接删除不动源目录；实体目录有跨端软链依赖时拒绝；无依赖实体目录移入回收目录可恢复；插件 Skill 与非法路径拒绝', async t => {
+  const { homeDir, service } = await setup(t, 'ap-skill-remove-');
+  const { readdir, realpath, symlink } = await import('node:fs/promises');
+  const claudeSkills = join(homeDir, '.claude', 'skills');
+  const codexSkills = join(homeDir, '.codex', 'skills');
+  const agySkills = join(homeDir, '.gemini', 'config', 'skills');
+  await makeSkill(claudeSkills, 'notes');
+  await writeFile(join(claudeSkills, 'notes', 'SKILL.md'), 'claude notes content');
+  await mkdir(codexSkills, { recursive: true });
+  await symlink(await realpath(join(claudeSkills, 'notes')), join(codexSkills, 'notes'));
+  await mkdir(agySkills, { recursive: true });
+  await symlink(join(homeDir, 'missing'), join(agySkills, 'stale'));
+
+  const claudeDir = join(homeDir, '.claude');
+  const tidyDir = join(claudeDir, 'plugins', 'cache', 'tools', 'tidy', '1.0.0');
+  await makeSkill(join(tidyDir, 'skills'), 'tidy-helper');
+  await writeFile(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    plugins: { 'tidy@tools': [{ scope: 'user', version: '1.0.0', installPath: tidyDir }] },
+  }));
+
+  // 1. 有跨端软链指向实体目录时拒绝删除
+  const blocked = await service.action({ type: 'skill.remove', name: 'notes', harness: 'claude-code' });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.message, /Codex 的软链指向这个目录/);
+  assert.equal(await exists(join(claudeSkills, 'notes')), true);
+
+  // 2. 删除软链：只删软链本身，不动源目录
+  const unlinked = await service.action({ type: 'skill.remove', name: 'notes', harness: 'codex' });
+  assert.equal(unlinked.ok, true);
+  assert.equal(await exists(join(codexSkills, 'notes')), false);
+  assert.equal(await readFile(join(claudeSkills, 'notes', 'SKILL.md'), 'utf8'), 'claude notes content');
+
+  // 3. 无依赖后删除实体目录：移入回收目录且内容完整可恢复
+  const trashed = await service.action({ type: 'skill.remove', name: 'notes', harness: 'claude-code' });
+  assert.equal(trashed.ok, true);
+  assert.match(trashed.message, /移入回收目录/);
+  assert.equal(await exists(join(claudeSkills, 'notes')), false);
+  const trashRoot = trashed.state.trashDir;
+  const stamps = await readdir(trashRoot);
+  assert.equal(stamps.length, 1);
+  assert.equal(await readFile(join(trashRoot, stamps[0], 'claude-code', 'notes', 'SKILL.md'), 'utf8'), 'claude notes content');
+
+  // 4. 删除失效软链
+  const rmStale = await service.action({ type: 'skill.remove', name: 'stale', harness: 'antigravity' });
+  assert.equal(rmStale.ok, true);
+  assert.match(rmStale.message, /失效软链/);
+  assert.equal(await exists(join(agySkills, 'stale')), false);
+  assert.equal(rmStale.state.skills.rows.some(r => r.name === 'stale'), false);
+
+  // 5. 不存在的端幂等返回；插件 Skill 与非法参数拒绝
+  const noop = await service.action({ type: 'skill.remove', name: 'notes', harness: 'dsh' });
+  assert.equal(noop.ok, true);
+  assert.match(noop.message, /无需操作/);
+
+  const pluginBlocked = await service.action({ type: 'skill.remove', name: 'tidy-helper', harness: 'claude-code' });
+  assert.equal(pluginBlocked.ok, false);
+  assert.match(pluginBlocked.message, /来自插件 tidy/);
+  assert.equal(await exists(join(tidyDir, 'skills', 'tidy-helper')), true);
+
+  const badName = await service.action({ type: 'skill.remove', name: '../notes', harness: 'codex' });
+  assert.equal(badName.ok, false);
+  assert.match(badName.message, /Skill 名称不合法/);
+  await assert.rejects(() => service.action({ type: 'skill.remove', name: 'notes', harness: 'nope' }), /不支持的 Harness/);
 });
 
 test('MCP：添加按所选端跨格式写入，已存在则拒绝；编辑只改一个端并保留未建模字段；格子只能移除，不再同步', async t => {

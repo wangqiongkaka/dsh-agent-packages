@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
@@ -162,16 +162,17 @@ try {
   assert.equal(await page.getByRole('group', { name: '筛选' }).count(), 0);
   assert.equal(await page.getByText(/需处理|端一致|各端内容不同|各端配置不同/).count(), 0, '去掉分组与一致性说明');
   await page.screenshot({ path: 'artifacts/packages-desktop.png', fullPage: true });
-  // 选「全部」：对比 4 端，格子只读
+  // 选「全部」：对比 4 端，已有格可点移除，没有该 Skill 的格只读，插件 Skill 格置灰禁用
   await pickAll();
   assert.equal(await page.locator('.ap-paths-btn').innerText(), '全部端');
   await row('other').waitFor();
   await row('shared-a').waitFor();
   assert.match(await row('stale').innerText(), /失效软链/);
-  assert.equal(await page.locator('.ap-matrix').getByRole('switch').count(), 0, 'Skills 格子只读，不能同步或删除');
-  assert.equal(await row('notes').getByRole('img', { name: /^Claude Code：实体目录 / }).count(), 1);
+  assert.equal(await sw(row('notes'), 'Claude Code').getAttribute('aria-checked'), 'true');
   assert.equal(await row('notes').getByRole('img', { name: 'Codex：没有' }).count(), 1);
-  assert.equal(await row('tidy-helper').getByRole('img', { name: /^Claude Code：插件 tidy · / }).count(), 1);
+  const tidySw = sw(row('tidy-helper'), 'Claude Code');
+  assert.equal(await tidySw.isDisabled(), true, '插件 Skill 开关禁用');
+  assert.match(await tidySw.getAttribute('aria-label'), /由插件 tidy 提供/);
   // 同步到其他端：只加不删；插件带来的、4 端都有的 Skill 没有同步入口
   assert.equal(await row('tidy-helper').getByRole('button', { name: /同步到其他端/ }).count(), 0, '插件 Skill 不能同步');
   assert.equal(await row('shared-a').getByRole('button', { name: /同步到其他端/ }).count(), 0, '4 端都有时不显示');
@@ -189,7 +190,7 @@ try {
   await syncPanel.getByRole('button', { name: '同步到 2 端' }).click();
   await notice(/已把「notes」同步到 Codex、Antigravity/);
   assert.equal(await syncPanel.count(), 0, '成功后收起面板');
-  assert.equal(await row('notes').getByRole('img', { name: /^Codex：软链 → .*\/\.claude\/skills\/notes$/ }).count(), 1);
+  assert.match(await sw(row('notes'), 'Codex').getAttribute('aria-label'), /Codex：软链 → .*\/\.claude\/skills\/notes/);
   assert.equal(await row('notes').getByRole('img', { name: 'DSH 原生：没有' }).count(), 1, '没勾选的端不动');
   assert.equal(await exists(join(dshHome, 'skills', 'notes')), false);
   await page.screenshot({ path: 'artifacts/packages-skills.png', fullPage: true });
@@ -204,6 +205,44 @@ try {
   await page.screenshot({ path: 'artifacts/packages-sticky.png' });
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.setViewportSize({ width: 1360, height: 1000 });
+
+  // Skills 移除：有跨端软链依赖时行内阻止提示；软链直接删除不动源目录；失效软链直接清理；单端行末移除实体目录进回收目录
+  await sw(row('notes'), 'Claude Code').click();
+  await row('notes').locator('.ap-row-error').getByText(/Codex、Antigravity 的软链指向/).waitFor();
+  await page.screenshot({ path: 'artifacts/packages-skills-blocked.png', fullPage: true });
+  await row('notes').locator('.ap-row-error').getByRole('button', { name: '知道了' }).click();
+
+  await sw(row('notes'), 'Codex').click();
+  await row('notes').locator('.ap-confirm p').getByText(/将删除 Codex 的软链.*源目录不受影响/).waitFor();
+  await page.screenshot({ path: 'artifacts/packages-skills-remove.png', fullPage: true });
+  await row('notes').locator('.ap-confirm').getByRole('button', { name: '确认删除' }).click();
+  await notice(/已删除 Codex 的软链/);
+  assert.equal(await exists(join(codexDir, 'skills', 'notes')), false);
+  assert.equal(await exists(join(claudeDir, 'skills', 'notes')), true, '删除软链不动源目录');
+
+  await sw(row('stale'), 'Antigravity').click();
+  await row('stale').locator('.ap-confirm p').getByText(/将删除 Antigravity 的失效软链/).waitFor();
+  await row('stale').locator('.ap-confirm').getByRole('button', { name: '确认删除' }).click();
+  await row('stale').waitFor({ state: 'detached' });
+  assert.equal(await exists(join(agyDir, 'skills', 'stale')), false);
+
+  await pickOnly('Claude Code');
+  await row('tidy-helper').waitFor();
+  assert.equal(await row('tidy-helper').getByRole('button', { name: /移除/ }).count(), 0, '单端下插件 Skill 无移除按钮');
+  await row('notes').getByRole('button', { name: '从 Claude Code 移除 notes' }).waitFor();
+
+  await pickOnly('Codex');
+  await row('other').getByRole('button', { name: '从 Codex 移除 other' }).waitFor();
+  await page.screenshot({ path: 'artifacts/packages-skills-single.png', fullPage: true });
+  await row('other').getByRole('button', { name: '从 Codex 移除 other' }).click();
+  await row('other').locator('.ap-confirm p').getByText(/移入回收目录/).waitFor();
+  await row('other').locator('.ap-confirm').getByRole('button', { name: '确认移入回收目录' }).click();
+  await notice(/已把 Codex 的「other」移入回收目录/);
+  await row('other').waitFor({ state: 'detached' });
+  assert.equal(await exists(join(codexDir, 'skills', 'other')), false);
+  const trashStamps = await readdir(join(dshHome, 'dsh-agent-packages', 'trash'));
+  assert.equal(await exists(join(dshHome, 'dsh-agent-packages', 'trash', trashStamps[0], 'codex', 'other', 'SKILL.md')), true);
+  await pickAll();
 
   // 2. MCP：添加 / 编辑写入所选端、跨格式翻译、格子只能移除；DSH 原生写 cordis.patch.yml
   await page.getByRole('tab', { name: /MCP/ }).click();

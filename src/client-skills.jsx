@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
-import { HARNESS_IDS, IconButton, MatrixCells, MatrixGroup, RowToggle, harnessLabel } from './client-ui.jsx';
+import { HARNESS_IDS, IconButton, MatrixGroup, RowToggle, ToggleCells, harnessLabel } from './client-ui.jsx';
 
 // 还没有该 Skill 的端（失效软链也算没有，同步时只删这条死链再重建）
 const missingHarnesses = row => HARNESS_IDS.filter(h => !row.harnesses[h] || (row.harnesses[h].broken && !row.harnesses[h].plugin));
@@ -45,17 +45,49 @@ function entryLabel(entry) {
   return entry.isSymlink ? `软链 → ${entry.real}` : `实体目录 ${entry.path}`;
 }
 
+function dependentHarnesses(row, harness) {
+  const entry = row.harnesses[harness];
+  if (!entry || entry.plugin || entry.isSymlink || !entry.real) return [];
+  return HARNESS_IDS.filter(h => h !== harness && row.harnesses[h]?.isSymlink && row.harnesses[h].real === entry.real);
+}
+
 export function SkillsView({ ctx }) {
-  const { state, busy, search, picked, expanded, toggleExpanded } = ctx;
+  const { state, busy, pendingKey, search, picked, run, ask, confirmFor, expanded, toggleExpanded } = ctx;
   const [syncing, setSyncing] = useState('');
+  const [blocked, setBlocked] = useState(null);
   const needle = search.trim().toLowerCase();
   const multi = picked.length > 1;
   const rows = state.skills.rows.filter(row => picked.some(h => row.harnesses[h]) && (!needle || row.name.toLowerCase().includes(needle)));
+
+  const remove = (row, harness) => {
+    const entry = row.harnesses[harness];
+    if (!entry || entry.plugin) return;
+    if (syncing === row.name) setSyncing('');
+    const label = harnessLabel(harness);
+    const deps = dependentHarnesses(row, harness);
+    if (deps.length) {
+      setBlocked({
+        name: row.name,
+        message: `${deps.map(harnessLabel).join('、')} 的软链指向 ${label} 的目录 ${entry.path}，请先移除这些端的软链再删除 ${label}。`,
+      });
+      return;
+    }
+    setBlocked(null);
+    const text = entry.broken
+      ? `将删除 ${label} 的失效软链 ${entry.path}。`
+      : entry.isSymlink
+        ? `将删除 ${label} 的软链 ${entry.path}（源目录不受影响）。`
+        : `将把 ${label} 的实体目录 ${entry.path} 移入回收目录 ${state.trashDir}，可从回收目录手工恢复。`;
+    const button = entry.isSymlink || entry.broken ? '确认删除' : '确认移入回收目录';
+    ask(`skill:${row.name}`, text, button, () => run({ type: 'skill.remove', name: row.name, harness }, `skill:${row.name}:${harness}`));
+  };
 
   const renderRow = row => {
     const open = Boolean(expanded[`skill:${row.name}`]);
     const detailId = `ap-skill-${row.name}`;
     const broken = picked.some(h => row.harnesses[h]?.broken);
+    const only = picked[0];
+    const onlyEntry = row.harnesses[only];
     return (
       <article key={row.name} className="ap-matrix-row ap-pkg-card">
         <div className="ap-row-main">
@@ -65,21 +97,52 @@ export function SkillsView({ ctx }) {
           </div>
         </div>
         {multi ? (
-          <MatrixCells
+          <ToggleCells
             ariaLabel={`${row.name} 各端情况`}
+            disabled={busy}
             cells={picked.map(h => {
               const entry = row.harnesses[h];
-              return { harnessId: h, status: entry ? (entry.broken ? 'failed' : 'installed') : 'none', label: `${harnessLabel(h)}：${entryLabel(entry)}` };
+              if (!entry) return { harnessId: h, inert: true, label: `${harnessLabel(h)}：没有` };
+              return {
+                harnessId: h,
+                on: true,
+                status: entry.broken ? 'failed' : 'installed',
+                label: `${harnessLabel(h)}：${entryLabel(entry)}`,
+                hint: entry.broken ? '点击删除失效软链' : '点击移除',
+                disabledReason: entry.plugin ? `由插件 ${entry.plugin} 提供，请在该端管理插件` : '',
+                busy: pendingKey === `skill:${row.name}:${h}`,
+                onToggle: () => remove(row, h),
+              };
             })}
           />
         ) : <span />}
         <div className="ap-pkg-actions">
           {/* 只有 Skills 目录里的源（插件带来的不算）且还有端没有时才能同步；否则留同宽空位，图标列对齐 */}
           {row.source && missingHarnesses(row).length
-            ? <IconButton icon="copy" label={`把 ${row.name} 同步到其他端`} disabled={busy} onClick={() => setSyncing(row.name)} />
+            ? <IconButton icon="copy" label={`把 ${row.name} 同步到其他端`} disabled={busy} onClick={() => { setBlocked(null); setSyncing(row.name); }} />
             : <span className="ap-icon-slot" aria-hidden="true" />}
+          {!multi && (onlyEntry && !onlyEntry.plugin
+            ? (
+              <IconButton
+                icon="trash"
+                label={`从 ${harnessLabel(only)} 移除 ${row.name}`}
+                className={`is-danger ${pendingKey === `skill:${row.name}:${only}` ? 'is-busy' : ''}`.trim()}
+                disabled={busy}
+                onClick={() => remove(row, only)}
+              />
+            )
+            : <span className="ap-icon-slot" aria-hidden="true" />)}
         </div>
         {syncing === row.name && <SkillSync ctx={ctx} row={row} onClose={() => setSyncing('')} />}
+        {confirmFor(`skill:${row.name}`)}
+        {blocked?.name === row.name && (
+          <div className="ap-row-error" role="alert">
+            <p>{blocked.message}</p>
+            <div className="ap-actions">
+              <Button variant="outline" onClick={() => setBlocked(null)}>知道了</Button>
+            </div>
+          </div>
+        )}
         {open && (
           <ul id={detailId} className="ap-row-detail ap-mini-list ap-detail-harness">
             {picked.map(h => (
@@ -103,7 +166,7 @@ export function SkillsView({ ctx }) {
   }
 
   return (
-    <div className="ap-list ap-matrix ap-matrix-act">
+    <div className={`ap-list ap-matrix ap-matrix-act ${multi ? '' : 'is-two'}`.trim()}>
       <MatrixGroup title="Skills" count={rows.length} labels={multi} harnesses={picked} />
       {rows.map(renderRow)}
     </div>

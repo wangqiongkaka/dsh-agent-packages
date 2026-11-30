@@ -1,8 +1,9 @@
+import { join } from 'node:path';
 import { HARNESS_IDS, HARNESS_META, resolveClaudeCodePaths, resolveHarnessPaths } from './constants.mjs';
 import { composeSnippets } from './shared.mjs';
 import { MODELED_KEYS } from './mcp-render.mjs';
 import { defaultExecFile } from './cli.mjs';
-import { listSkills, syncSkill } from './skills.mjs';
+import { listSkills, removeSkill, syncSkill } from './skills.mjs';
 import { listMcp, mcpHarnesses, removeMcp, saveMcp } from './mcp.mjs';
 import { PLUGIN_HARNESSES, listPlugins, pluginSkillDirs } from './plugins.mjs';
 import { hooksFiles, listHooks, removeHook, saveHook } from './hooks.mjs';
@@ -103,6 +104,7 @@ export class PackageManagerService {
         // 各端插件 CLI 的命令名，提示用户手工安装时用哪个命令；Antigravity 固定为 agy
         command: paths[id].command ?? (id === 'antigravity' ? 'agy' : ''),
       })),
+      trashDir: join(this.root, 'trash'),
       skills: serializeSkills(skills),
       mcp: {
         errors: mcp.errors,
@@ -146,6 +148,17 @@ export class PackageManagerService {
         return done(failed
           ? `「${input.name}」有 ${failed} 端同步失败${okLabels ? `，已同步到 ${okLabels}` : ''}，请查看执行记录`
           : `已把「${input.name}」同步到 ${okLabels}`, steps, !failed);
+      }
+
+      case 'skill.remove': {
+        const harness = harnessOf(input.harness);
+        try {
+          const harnessPaths = await currentPaths();
+          const { detail } = await removeSkill({ harnessPaths, pluginDirs: await pluginSkillDirs(harnessPaths), name: input.name, harness, trashDir: join(this.root, 'trash') });
+          return done(detail, [{ harness, status: 'ok', detail }]);
+        } catch (error) {
+          return done(`「${input.name}」在 ${label(harness)} 未变更：${error.message}`, [{ harness, status: 'error', detail: error.message }], false);
+        }
       }
 
       case 'mcp.remove': {

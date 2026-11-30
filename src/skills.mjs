@@ -1,5 +1,5 @@
-import { mkdir, readdir, readlink, realpath, rm, symlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { cp, lstat, mkdir, readdir, readlink, realpath, rename, rm, symlink, unlink } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { HARNESS_IDS, HARNESS_META } from './shared.mjs';
 
 async function scanSkillsDir(dir) {
@@ -92,4 +92,62 @@ export async function syncSkill({ harnessPaths, pluginDirs, name, harnesses }) {
     }
   }
   return { steps };
+}
+
+async function pathExists(p) {
+  try { await lstat(p); return true; } catch { return false; }
+}
+
+async function moveToTrash(path, trashDir, harnessId, name) {
+  if (!trashDir) throw new Error('未配置回收目录');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  let target = join(trashDir, stamp, harnessId, name);
+  for (let n = 2; await pathExists(target); n++) target = join(trashDir, stamp, harnessId, `${name}-${n}`);
+  await mkdir(dirname(target), { recursive: true });
+  try {
+    await rename(path, target);
+  } catch (error) {
+    if (error?.code !== 'EXDEV') throw error;
+    try {
+      await cp(path, target, { recursive: true, verbatimSymlinks: true });
+      await rm(path, { recursive: true, force: true });
+    } catch (copyError) {
+      await rm(target, { recursive: true, force: true }).catch(() => {});
+      throw copyError;
+    }
+  }
+  return target;
+}
+
+// 移除某端的一个 Skill：软链与失效软链直接删除（不动源目录）；实体目录若被其他端软链指向则拒绝，无依赖则移入回收目录
+export async function removeSkill({ harnessPaths, pluginDirs = {}, name, harness, trashDir }) {
+  if (!HARNESS_IDS.includes(harness)) throw new Error(`不支持的 Harness：${harness}`);
+  if (typeof name !== 'string' || !name || name.includes('/') || name.includes('\\') || name === '.' || name === '..') {
+    throw new Error(`Skill 名称不合法：${name}`);
+  }
+  const label = HARNESS_META[harness].label;
+  const row = (await listSkills(harnessPaths, pluginDirs)).rows.find(item => item.name === name);
+  const entry = row?.harnesses[harness];
+  if (!entry) return { detail: `${label} 没有「${name}」，无需操作` };
+  if (entry.plugin) throw new Error(`${label} 的「${name}」来自插件 ${entry.plugin}，请在该端处理插件`);
+
+  const dest = join(harnessPaths[harness].skillsDir, name);
+  let stat;
+  try { stat = await lstat(dest); } catch (error) {
+    if (error?.code === 'ENOENT') return { detail: `${label} 没有「${name}」，无需操作` };
+    throw error;
+  }
+  if (stat.isSymbolicLink()) {
+    await unlink(dest);
+    return { detail: entry.broken ? `已删除 ${label} 的失效软链 ${dest}` : `已删除 ${label} 的软链 ${dest}` };
+  }
+  if (!stat.isDirectory()) throw new Error(`${dest} 不是 Skill 目录或软链，未删除`);
+
+  const self = await realpath(dest);
+  const dependents = HARNESS_IDS.filter(h => h !== harness && row.harnesses[h]?.isSymlink && row.harnesses[h].real === self);
+  if (dependents.length) {
+    throw new Error(`${dependents.map(h => HARNESS_META[h].label).join('、')} 的软链指向这个目录，请先移除这些端再删除 ${label}`);
+  }
+  const moved = await moveToTrash(dest, trashDir, harness, name);
+  return { detail: `已把 ${label} 的「${name}」移入回收目录 ${moved}` };
 }
