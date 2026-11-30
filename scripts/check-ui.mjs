@@ -503,10 +503,25 @@ try {
   assert.equal(await hookRow.count(), 0, '搜索只列匹配的条目');
   await page.getByPlaceholder('搜索名称').fill('');
   assert.equal(await page.locator('.ap-pkg-card').count(), 0, '清空搜索恢复收起');
+  const hookGroupStyle = await page.locator('.ap-hooks-list > .ap-matrix-group').first().evaluate(el => {
+    const cs = getComputedStyle(el);
+    const h3 = getComputedStyle(el.querySelector('h3'));
+    return { bg: cs.backgroundColor, pos: cs.position, height: Math.round(el.getBoundingClientRect().height), fontSize: h3.fontSize };
+  });
+  assert.equal(hookGroupStyle.bg, 'rgba(0, 0, 0, 0)', 'Hooks 分组底色与列表容器一致');
+  assert.equal(hookGroupStyle.pos, 'static', 'Hooks 分组不做吸顶');
+  assert.ok(hookGroupStyle.height >= 44, `Hooks 分组行高应与常规条目一致（>= 44px）：${hookGroupStyle.height}`);
+  assert.equal(hookGroupStyle.fontSize, '14px', 'Hooks 分组标题字号应与常规行一致');
   await page.screenshot({ path: 'artifacts/packages-hooks-collapsed.png', fullPage: true });
   await hookGroup('Claude Code').click();
   await hookGroup('Antigravity').click();
   await hookRow.waitFor();
+  const chevronAlign = await page.evaluate(() => {
+    const groupX = document.querySelector('.ap-hooks-list > .ap-matrix-group .ap-row-chevron')?.getBoundingClientRect().left;
+    const itemX = document.querySelector('.ap-hooks-list > .ap-pkg-card .ap-row-chevron')?.getBoundingClientRect().left;
+    return { groupX, itemX };
+  });
+  assert.ok(Math.abs(chevronAlign.groupX - chevronAlign.itemX) <= 1, `Hooks 分组箭头应与条目箭头左对齐：${JSON.stringify(chevronAlign)}`);
   assert.match(await hookRow.innerText(), /Skill[\s\S]*用户配置 · echo skill-used · 超时 5s/);
   assert.match(await page.locator('.ap-pkg-card', { hasText: 'PreInvocation' }).innerText(), /coding-agents · node agy-hook\.js/);
   await page.locator('.ap-matrix-group', { hasText: 'DSH 原生' }).getByText('改后重启 DSH 生效').waitFor();
@@ -543,9 +558,22 @@ try {
   assert.match(await page.getByRole('tab', { name: /Hooks/ }).innerText(), /Hooks\s*1/);
   await pickAll();
 
-  // 4. 规则：纳管本机文件（内容不变）→ 新建片段 → 开启 DSH（软链拆分）→ 预览 → 排序
+  // 4. 规则：无工具栏与「本机路径」，「新建片段」在「规则片段」表头右侧；纳管本机文件 → 新建片段 → 开启 DSH（软链拆分）→ 预览 → 排序
   await page.getByRole('tab', { name: /规则/ }).click();
   await page.getByText('还没有规则片段').waitFor();
+  assert.equal(await page.locator('.ap-toolbar').count(), 0, '规则视图不显示顶部工具栏');
+  assert.equal(await page.getByText('本机路径').count(), 0, '规则视图去掉本机路径');
+  const rulesGroup = page.locator('.ap-rules-main > .ap-matrix-group').first();
+  const newSnippetBtn = rulesGroup.getByRole('button', { name: '新建片段' });
+  await newSnippetBtn.waitFor();
+  const [groupBox, titleBox, btnBox] = await Promise.all([
+    rulesGroup.boundingBox(),
+    rulesGroup.locator('h3').boundingBox(),
+    newSnippetBtn.boundingBox(),
+  ]);
+  assert.ok(btnBox.height <= 28, `表头「新建片段」按钮应缩小（<= 28px）：${btnBox.height}`);
+  assert.ok(Math.abs(titleBox.y + titleBox.height / 2 - (btnBox.y + btnBox.height / 2)) < 6, '「新建片段」应与「规则片段」标题垂直居中对齐');
+  assert.ok(btnBox.x + btnBox.width <= groupBox.x + groupBox.width + 1, '「新建片段」不应超出表头容器');
   // 纳管读取失败：错误留在该行，什么都没改；刷新后该行消失
   await rm(join(claudeDir, 'CLAUDE.md'));
   const claudeFileRow = page.locator('.ap-unmanaged-row', { hasText: 'Claude Code · CLAUDE.md' });
@@ -614,6 +642,18 @@ try {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 2, `移动端出现横向溢出（${name}）：${overflow}px`);
   }
+  await page.screenshot({ path: 'artifacts/packages-rules-mobile.png', fullPage: true });
+  const ruleCellDir = await page.locator('.ap-file-row .ap-cell-static.is-ok').first().evaluate(el => getComputedStyle(el).flexDirection);
+  assert.equal(ruleCellDir, 'column', '带状态文字的规则文件格保持纵向三层排列');
+  await page.getByRole('tab', { name: /插件/ }).click();
+  const pluginCellStyle = await page.locator('.ap-cell-static.is-ok').first().evaluate(el => ({
+    dir: getComputedStyle(el).flexDirection,
+    cellColor: getComputedStyle(el).color,
+    labelColor: getComputedStyle(el.querySelector('.ap-cell-label')).color,
+  }));
+  assert.equal(pluginCellStyle.dir, 'row', '手机端插件已安装格应与开关格一致横向排列');
+  assert.equal(pluginCellStyle.labelColor, pluginCellStyle.cellColor, '手机端插件已安装格端名应与 ✓ 同为绿色');
+  await page.screenshot({ path: 'artifacts/packages-plugins-mobile.png', fullPage: true });
   await page.getByRole('tab', { name: /MCP/ }).click();
   assert.equal(await page.locator('.ap-col-head').isVisible(), false);
   assert.ok(await page.locator('.ap-pkg-card .ap-cell-label').first().isVisible());

@@ -348,7 +348,21 @@
 .ap-group-note { font-size: 12px; color: var(--ap-muted); }
 .ap-col-head { font-size: 11.5px; line-height: 20px; font-weight: 500; color: var(--ap-muted); }
 .ap-col-full { display: none; }
+.ap-matrix-group:has(.ap-group-action) { align-items: center; padding-block: 7px; }
+.ap-group-action { justify-self: end; display: flex; align-items: center; }
 .ap-matrix-empty { margin: 0; padding: 8px 14px 14px; font-size: 12px; color: var(--ap-muted); }
+/* Hooks 按端折叠行：底色、字号、行高与间距对齐常规条目行（.ap-matrix-row），不做表头吸顶 */
+.ap-hooks-list > .ap-matrix-group {
+  align-items: center;
+  min-height: 44px;
+  padding: 4px 10px 4px 14px;
+  border-top-color: var(--ap-row-line);
+  background: transparent;
+}
+.ap-matrix.ap-hooks-list > .ap-matrix-group:first-child { position: static; box-shadow: none; }
+.ap-hooks-list > .ap-matrix-group:has(.ap-row-toggle):hover { background: color-mix(in srgb, var(--ap-text) 2.5%, transparent); }
+.ap-hooks-list > .ap-matrix-group h3 { font-size: 14px; line-height: 1.55; }
+.ap-hooks-list > .ap-matrix-empty { padding: 10px 14px 12px; border-top: 1px solid var(--ap-row-line); }
 .ap-matrix > .ap-editor { margin: 8px; }
 
 .ap-cells { display: flex; align-items: center; }
@@ -741,6 +755,10 @@
   .ap-matrix { display: flex; flex-direction: column; }
   .ap-col-head { display: none; }
   .ap-matrix-group { display: flex; }
+  .ap-matrix-group:has(.ap-group-action) { align-items: center; gap: 8px; }
+  .ap-matrix-group > .ap-group-title { flex: 1 1 auto; }
+  .ap-group-action { margin-left: auto; flex-shrink: 0; --ap-btn-sm-h: 30px; }
+  .ap-hooks-list > .ap-matrix-group { padding: 6px; }
   /* 右侧内边距 6px：给行末图标按钮向外扩 6px 的可点区域留位置 */
   .ap-matrix-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; padding: 6px; }
   .ap-matrix-row > .ap-cells { grid-column: 1 / -1; grid-row: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
@@ -756,6 +774,9 @@
   .ap-matrix-row > .ap-pkg-actions > button:not(.ap-icon-btn) { min-height: 40px; }
   .ap-cell-label { display: inline; font-size: 11px; }
   .ap-cell-static .ap-cell-label { color: var(--ap-muted); }
+  /* 只读已安装格（如插件）：手机端与开关格一致，横向「✓ 端名」且端名同为绿色；带状态文字的三层格保持纵向 */
+  .ap-matrix-row > .ap-cells .ap-cell-static.is-ok:not(:has(.ap-cell-caption)) { flex-direction: row; }
+  .ap-cell-static.is-ok:not(:has(.ap-cell-caption)) .ap-cell-label { color: inherit; }
   /* 带状态文字的只读格（规则「各端文件」）：图形 + 状态文字 + 端名三层，给足高度不挤压 */
   .ap-matrix-row > .ap-cells .ap-cell-static:has(.ap-cell-caption) { height: 52px; }
   .ap-confirm, .ap-row-error, .ap-row-detail, .ap-sync-panel { margin-left: 0; }
@@ -778,7 +799,7 @@
   .ap-toolbar .ap-search { flex: 1 1 100%; max-width: none; }
   .ap-toolbar-actions { width: 100%; margin-left: 0; justify-content: flex-end; }
   .ap-toolbar-actions > .ap-paths { margin-right: auto; }
-  /* 端选择浮层：手机上只列端名，不铺完整路径（路径在展开条目与「本机路径」里看） */
+  /* 端选择浮层：手机上只列端名，不铺完整路径（路径在展开条目与预览区里看） */
   .ap-pick-only span { display: none; }
   .ap-paths-list { min-width: 0; max-width: 100%; }
   .ap-paths-list li { padding: 12px 10px; min-height: 44px; align-items: center; }

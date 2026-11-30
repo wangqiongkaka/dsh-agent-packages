@@ -77,23 +77,7 @@ function Dropdown({ label, title, children }) {
   );
 }
 
-// 规则视图：只列各端指令文件与片段存储位置
-function PathsMenu({ items }) {
-  return (
-    <Dropdown label="本机路径">
-      <ul className="ap-paths-list" aria-label="本机路径">
-        {items.map(item => (
-          <li key={item.key}>
-            <b>{item.title}</b>
-            <span className={item.mono ? 'ap-mono' : ''}>{item.value}</span>
-          </li>
-        ))}
-      </ul>
-    </Dropdown>
-  );
-}
-
-// Skills / MCP / 插件：选择查看哪些端。点端名只看该端，勾选框加入对比；至少保留一个端
+// Skills / MCP / 插件 / Hooks：选择查看哪些端。点端名只看该端，勾选框加入对比；至少保留一个端
 function HarnessPicker({ items, picked, onChange }) {
   const all = picked.length === HARNESS_IDS.length;
   const label = all ? '全部端' : picked.length === 1 ? items.find(item => item.key === picked[0])?.title : `${picked.length} 端对比`;
@@ -140,18 +124,15 @@ function loadPicked() {
 
 // 本视图读写的各端目录、配置文件或命令
 function harnessStrip(state, tab) {
-  const items = state.harnesses.map(h => ({
+  return state.harnesses.map(h => ({
     key: h.id,
     title: h.label,
     value: tab === 'skills' ? h.skillsDir
       : tab === 'mcp' ? (h.mcpFile || '没有 MCP 配置文件')
         : tab === 'plugins' ? (h.supportsPlugins ? `${h.command} plugin` : '没有插件机制')
-          : tab === 'hooks' ? (h.hooksFile || '没有 hooks 机制')
-          : h.instructionsFile,
+          : (h.hooksFile || '没有 hooks 机制'),
     mono: tab === 'mcp' ? Boolean(h.mcpFile) : tab === 'plugins' ? h.supportsPlugins : tab === 'hooks' ? Boolean(h.hooksFile) : true,
   }));
-  if (tab === 'rules') items.push({ key: 'store', title: '片段存储', value: state.instructions.snippetsFile, mono: true });
-  return items;
 }
 
 export function PackagesPage() {
@@ -332,22 +313,19 @@ export function PackagesPage() {
         <p className="ap-help" role="status">{error ? '请检查插件后台状态。' : '正在读取 4 端本机配置…'}</p>
       ) : (
         <>
-          <div className="ap-toolbar">
-            {tab !== 'rules' && (
+          {tab !== 'rules' && (
+            <div className="ap-toolbar">
               <div className="ap-filters">
                 <input type="search" aria-label="搜索名称" className="ap-input ap-search" placeholder="搜索名称" value={search} onChange={e => setSearch(e.target.value)} />
               </div>
-            )}
-            <div className="ap-actions ap-toolbar-actions">
-              {tab === 'rules' ? <PathsMenu items={harnessStrip(state, tab)} /> : <HarnessPicker items={harnessStrip(state, tab)} picked={picked} onChange={setPicked} />}
-              {tab !== 'rules' && <Button variant="outline" disabled={busy} title="重新读取 4 端本机配置" onClick={() => void refresh()}>刷新</Button>}
-              {tab === 'mcp' && <Button variant="primary" disabled={busy || Boolean(mcpForm)} onClick={() => setMcpForm(newMcpForm(state, picked))}>添加 MCP</Button>}
-              {tab === 'hooks' && <Button variant="primary" disabled={busy || Boolean(hookForm)} onClick={() => setHookForm(newHookForm(picked))}>添加 Hook</Button>}
-              {tab === 'rules' && (
-                <Button variant="primary" disabled={busy || Boolean(ruleDrafts.__new__)} onClick={() => setRuleDrafts(prev => ({ ...prev, __new__: { title: '', content: '' } }))}>新建片段</Button>
-              )}
+              <div className="ap-actions ap-toolbar-actions">
+                <HarnessPicker items={harnessStrip(state, tab)} picked={picked} onChange={setPicked} />
+                <Button variant="outline" disabled={busy} title="重新读取 4 端本机配置" onClick={() => void refresh()}>刷新</Button>
+                {tab === 'mcp' && <Button variant="primary" disabled={busy || Boolean(mcpForm)} onClick={() => setMcpForm(newMcpForm(state, picked))}>添加 MCP</Button>}
+                {tab === 'hooks' && <Button variant="primary" disabled={busy || Boolean(hookForm)} onClick={() => setHookForm(newHookForm(picked))}>添加 Hook</Button>}
+              </div>
             </div>
-          </div>
+          )}
           {tab === 'skills' && <SkillsView ctx={ctx} />}
           {tab === 'mcp' && <McpView ctx={ctx} form={mcpForm} setForm={setMcpForm} />}
           {tab === 'hooks' && <HooksView ctx={ctx} form={hookForm} setForm={setHookForm} />}

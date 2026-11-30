@@ -153,7 +153,7 @@ export function HooksView({ ctx, form, setForm }) {
   return (
     <>
       {form && !form.ref && <HookForm key="new" ctx={ctx} initial={form} onClose={() => setForm(null)} />}
-      <div className="ap-list ap-matrix ap-matrix-act is-two">
+      <div className="ap-list ap-matrix ap-matrix-act is-two ap-hooks-list">
         {picked.map(harnessId => {
           const hooks = (state.hooks[harnessId] ?? []).map((hook, index) => ({ ...hook, index })).filter(match);
           // 按端折叠，默认收起；有搜索词时自动展开，看得到匹配的条目

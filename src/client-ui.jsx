@@ -48,7 +48,7 @@ export function Glyph({ status }) {
 }
 
 // 分组标题行与数据行共用三列网格；第一个分组带端名表头，与标题同一行对齐（宽面板显示全称，窄面板显示简称）
-export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_IDS, open, onToggle, children }) {
+export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_IDS, open, onToggle, action, children }) {
   const heading = <>{title}{count != null && <span className="ap-group-count">{count}</span>}</>;
   return (
     <div className="ap-matrix-group">
@@ -74,7 +74,7 @@ export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_
           ))}
         </div>
       ) : <span />}
-      <span />
+      {action ? <div className="ap-group-action">{action}</div> : <span />}
     </div>
   );
 }

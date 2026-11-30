@@ -143,7 +143,21 @@ export function RulesView({ ctx, drafts, setDrafts }) {
   return (
     <div className="ap-rules-layout">
       <div className="ap-list ap-matrix ap-matrix-act ap-rules-main">
-        <MatrixGroup title="规则片段" count={snippets.length} labels>
+        <MatrixGroup
+          title="规则片段"
+          count={snippets.length}
+          labels
+          action={(
+            <Button
+              variant="primary"
+              disabled={busy || Boolean(drafts.__new__)}
+              style={{ height: 'var(--ap-btn-sm-h, 26px)', minHeight: 'var(--ap-btn-sm-h, 26px)', padding: '0 10px', fontSize: 12, lineHeight: 1, borderRadius: 6 }}
+              onClick={() => setDrafts(prev => ({ ...prev, __new__: { title: '', content: '' } }))}
+            >
+              新建片段
+            </Button>
+          )}
+        >
           <span className="ap-group-note">按拼接顺序</span>
         </MatrixGroup>
         {drafts.__new__ && <div className="ap-matrix-row ap-rule-new">{editor('__new__', null)}</div>}
