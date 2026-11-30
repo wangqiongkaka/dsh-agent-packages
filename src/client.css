@@ -487,6 +487,8 @@
   font-size: 12px;
 }
 .ap-row-detail .ap-mini-list { margin-top: 0; }
+/* 长路径任意处换行，不被卡片裁掉 */
+.ap-row-detail > .ap-help { overflow-wrap: anywhere; }
 .ap-mini-list li {
   display: flex;
   align-items: center;
