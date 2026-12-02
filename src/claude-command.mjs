@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
-// dsh-harness-provider 在 DSH 设置中的命名空间（profile 条目 id），统一配置 Claude Code 命令（claudeCommand）与配置目录（claudeConfigDir）。
+// dsh-harness-provider 在 DSH 设置中的命名空间（profile 条目 id），统一配置 Claude Code 与 Codex 命令和配置目录。
 export const HARNESS_PROVIDER_SETTINGS = 'harness-plugin';
 
 function readHarnessProviderSetting(getSettings, key) {
@@ -26,6 +26,11 @@ export function readHarnessClaudeConfigDir(getSettings) {
 // 读取 harness-provider 当前配置的 codexCommand；未配置时回落到 codex。
 export function readHarnessCodexCommand(getSettings) {
   return readHarnessProviderSetting(getSettings, 'codexCommand');
+}
+
+// 读取 harness-provider 当前配置的 codexConfigDir（对应 CODEX_HOME）；未配置或格式不符时返回空串。
+export function readHarnessCodexConfigDir(getSettings) {
+  return readHarnessProviderSetting(getSettings, 'codexConfigDir');
 }
 
 const isReclaudeName = name => ['reclaude', 'rec'].includes(basename(name).replace(/\.(?:exe|cmd|bat)$/i, '').toLowerCase());

@@ -27,6 +27,21 @@ export function resolveClaudeCodePaths(home, explicitConfigDir = '') {
   };
 }
 
+// 与 Codex 原生 CODEX_HOME 规则一致：未指定时用 ~/.codex
+export function resolveCodexPaths(home, explicitConfigDir = '') {
+  const resolvedHome = resolve(home);
+  const explicit = resolveConfigPath(explicitConfigDir, resolvedHome);
+  const configDir = explicit || join(resolvedHome, '.codex');
+  return {
+    configDir,
+    explicitConfigDir: explicit,
+    skillsDir: join(configDir, 'skills'),
+    mcpFile: join(configDir, 'config.toml'),
+    mcpFormat: 'toml',
+    instructionsFile: join(configDir, 'AGENTS.md'),
+  };
+}
+
 // DSH 的配置按 profile 组合（profiles/<名字>/cordis.yml + 同目录 cordis.patch.yml），<DSH_HOME>/cordis.patch.yml 作为全局补丁也会加载
 // （改动后 DSH 立即热重载）。DSH 后台进程的工作目录就是当前 profile 根目录；不在 DSH 里运行时按桌面端
 export function dshProfileDir(dshHome, explicit = '') {
@@ -38,7 +53,6 @@ export function dshProfileDir(dshHome, explicit = '') {
 export function resolveHarnessPaths(options = {}) {
   const home = resolve(options.homeDir || process.env.HOME || homedir());
   const dshHome = resolve(options.dshHome || process.env.DSH_HOME || join(home, '.dsh'));
-  const codexHome = resolve(options.codexHome || process.env.CODEX_HOME || join(home, '.codex'));
   const explicitClaudeConfigDir = resolveConfigPath(options.claudeConfigDir || process.env.CLAUDE_CONFIG_DIR, home);
   const profilePatch = join(dshProfileDir(dshHome, options.dshProfileDir), 'cordis.patch.yml');
   return {
@@ -46,12 +60,7 @@ export function resolveHarnessPaths(options = {}) {
     dshHome,
     agentsSkillsDir: join(home, '.agents', 'skills'),
     agentsSkillLockFile: join(home, '.agents', '.skill-lock.json'),
-    codex: {
-      skillsDir: join(codexHome, 'skills'),
-      mcpFile: join(codexHome, 'config.toml'),
-      mcpFormat: 'toml',
-      instructionsFile: join(codexHome, 'AGENTS.md'),
-    },
+    codex: resolveCodexPaths(home, options.codexConfigDir || options.codexHome || process.env.CODEX_HOME),
     'claude-code': resolveClaudeCodePaths(home, explicitClaudeConfigDir),
     antigravity: {
       skillsDir: join(home, '.gemini', 'config', 'skills'),

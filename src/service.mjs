@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { HARNESS_IDS, HARNESS_META, resolveClaudeCodePaths, resolveHarnessPaths } from './constants.mjs';
+import { HARNESS_IDS, HARNESS_META, resolveClaudeCodePaths, resolveCodexPaths, resolveHarnessPaths } from './constants.mjs';
 import { composeSnippets } from './shared.mjs';
 import { MODELED_KEYS } from './mcp-render.mjs';
 import { defaultExecFile } from './cli.mjs';
@@ -43,10 +43,12 @@ export class PackageManagerService {
     this.root = options.root;
     this.instructionsStore = new InstructionsStore(this.root);
     const staticClaudeConfigDir = typeof options.claudeConfigDir === 'string' ? options.claudeConfigDir.trim() : '';
+    const staticCodexConfigDir = typeof options.codexConfigDir === 'string' ? options.codexConfigDir.trim() : '';
+    this.codexHome = typeof options.codexHome === 'string' ? options.codexHome.trim() : '';
     this.harnessPaths = resolveHarnessPaths({
       homeDir: options.homeDir,
       dshHome: options.dshHome,
-      codexHome: options.codexHome,
+      codexHome: staticCodexConfigDir || this.codexHome,
       claudeConfigDir: staticClaudeConfigDir,
     });
     this.execImpl = options.execImpl ?? defaultExecFile;
@@ -54,10 +56,12 @@ export class PackageManagerService {
     this.claudeCommand = options.claudeCommand ?? '';
     this.claudeConfigDir = options.claudeConfigDir ?? '';
     this.codexCommand = options.codexCommand ?? '';
+    this.codexConfigDir = options.codexConfigDir ?? '';
   }
 
   // 每次操作读取最新的 Claude Code / Codex 命令与配置目录：
-  // 显式 claudeConfigDir（dsh-harness-provider 设置或入参）> 环境变量 CLAUDE_CONFIG_DIR > reclaude 账号探测兜底 > 默认目录。
+  // Claude Code：显式 claudeConfigDir（dsh-harness-provider 设置或入参）> 环境变量 CLAUDE_CONFIG_DIR > reclaude 账号探测兜底 > 默认目录；
+  // Codex：显式 codexConfigDir（dsh-harness-provider 设置或入参）> options.codexHome > 环境变量 CODEX_HOME > 默认目录。
   async currentHarnessPaths() {
     const configured = typeof this.claudeCommand === 'function' ? this.claudeCommand() : this.claudeCommand;
     const command = (typeof configured === 'string' && configured.trim()) || 'claude';
@@ -68,8 +72,13 @@ export class PackageManagerService {
     if (!configDir && await isReclaudeCommand(command)) {
       configDir = (await reclaudeConfigDir(command, this.execImpl)) || '';
     }
+    const rawCodexConfigDir = typeof this.codexConfigDir === 'function' ? this.codexConfigDir() : this.codexConfigDir;
+    const codexConfigDir = (typeof rawCodexConfigDir === 'string' && rawCodexConfigDir.trim())
+      || this.codexHome
+      || process.env.CODEX_HOME?.trim()
+      || '';
     const claude = { ...resolveClaudeCodePaths(this.harnessPaths.home, configDir), command };
-    const codex = { ...this.harnessPaths.codex, command: codexCommand };
+    const codex = { ...resolveCodexPaths(this.harnessPaths.home, codexConfigDir), command: codexCommand };
     return { ...this.harnessPaths, codex, 'claude-code': claude };
   }
 

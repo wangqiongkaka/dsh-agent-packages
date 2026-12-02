@@ -4,7 +4,7 @@ import z from '@deepseek-ai/schemastery';
 import { ENDPOINT, PLUGIN_ID } from './constants.mjs';
 import { PackageManagerService } from './service.mjs';
 import { apiHandler } from './api.mjs';
-import { readHarnessClaudeCommand, readHarnessClaudeConfigDir, readHarnessCodexCommand } from './claude-command.mjs';
+import { readHarnessClaudeCommand, readHarnessClaudeConfigDir, readHarnessCodexCommand, readHarnessCodexConfigDir } from './claude-command.mjs';
 
 export const name = PLUGIN_ID;
 export const inject = [];
@@ -22,6 +22,7 @@ export async function apply(ctx, config = {}) {
     claudeCommand: () => readHarnessClaudeCommand(getSettings),
     claudeConfigDir: () => readHarnessClaudeConfigDir(getSettings),
     codexCommand: () => readHarnessCodexCommand(getSettings),
+    codexConfigDir: () => readHarnessCodexConfigDir(getSettings),
   });
   try {
     await manager.init();

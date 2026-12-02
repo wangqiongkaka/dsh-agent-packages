@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { PackageManagerService } from '../src/service.mjs';
 import { readCodexMcpServers, readJsonMcpServers } from '../src/config-editors.mjs';
 import { specFromRaw } from '../src/mcp.mjs';
-import { readHarnessClaudeCommand, readHarnessClaudeConfigDir } from '../src/claude-command.mjs';
+import { readHarnessClaudeCommand, readHarnessClaudeConfigDir, readHarnessCodexCommand, readHarnessCodexConfigDir } from '../src/claude-command.mjs';
 
 // 测试只用临时目录，避免经环境变量读到本机真实的 Claude / Codex 配置
 delete process.env.CLAUDE_CONFIG_DIR;
@@ -640,7 +640,7 @@ test('dsh-harness-provider 显式配置 claudeConfigDir：优先于 reclaude 探
   assert.equal(await exists(join(homeDir, '.claude.json')), false);
 });
 
-test('读取 harness-provider 的 claudeCommand 与 claudeConfigDir：缺少设置服务或读取出错时回落为空', () => {
+test('读取 harness-provider 的 claude/codex 命令与配置目录：缺少设置服务或读取出错时回落为空', () => {
   const settings = rows => () => ({ describe: () => rows });
   assert.equal(readHarnessClaudeCommand(settings([{ ns: 'harness-plugin', value: { claudeCommand: ' reclaude ' } }])), 'reclaude');
   assert.equal(readHarnessClaudeCommand(settings([{ ns: 'other', value: { claudeCommand: 'x' } }])), '');
@@ -650,4 +650,75 @@ test('读取 harness-provider 的 claudeCommand 与 claudeConfigDir：缺少设�
   assert.equal(readHarnessClaudeConfigDir(settings([{ ns: 'harness-plugin', value: { claudeConfigDir: ' ~/.rec/x ' } }])), '~/.rec/x');
   assert.equal(readHarnessClaudeConfigDir(settings([{ ns: 'harness-plugin', value: { claudeConfigDir: null } }])), '');
   assert.equal(readHarnessClaudeConfigDir(() => { throw new Error('no settings'); }), '');
+  assert.equal(readHarnessCodexCommand(settings([{ ns: 'harness-plugin', value: { codexCommand: ' codex-dev ' } }])), 'codex-dev');
+  assert.equal(readHarnessCodexConfigDir(settings([{ ns: 'harness-plugin', value: { codexConfigDir: ' ~/.codex-alt ' } }])), '~/.codex-alt');
+  assert.equal(readHarnessCodexConfigDir(settings([{ ns: 'harness-plugin', value: { codexConfigDir: 123 } }])), '');
+  assert.equal(readHarnessCodexConfigDir(() => undefined), '');
+  assert.equal(readHarnessCodexConfigDir(() => { throw new Error('no settings'); }), '');
+});
+
+test('dsh-harness-provider 显式配置 codexConfigDir：优先于 CODEX_HOME，Skills / MCP / Hooks / 插件 / 规则均按该目录动态读写', async t => {
+  const base = await mkdtemp(join(tmpdir(), 'ap-codex-config-dir-'));
+  const prevCodexHome = process.env.CODEX_HOME;
+  t.after(async () => {
+    if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = prevCodexHome;
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const homeDir = join(base, 'home');
+  const codexWork = join(homeDir, 'codex-work');
+  const envCodexDir = join(base, 'codex-env');
+  const defaultCodexDir = join(homeDir, '.codex');
+  process.env.CODEX_HOME = envCodexDir;
+
+  await makeSkill(join(codexWork, 'skills'), 'work-skill');
+  await makeSkill(join(envCodexDir, 'skills'), 'env-skill');
+  await makeSkill(join(defaultCodexDir, 'skills'), 'default-skill');
+  await writeFile(join(codexWork, 'config.toml'), '[mcp_servers.work-mcp]\ncommand = "node"\nargs = ["work.js"]\n\n[plugins."work-plugin@tools"]\nenabled = true\n');
+  await writeFile(join(defaultCodexDir, 'config.toml'), '[mcp_servers.default-mcp]\ncommand = "node"\n\n[plugins."default-plugin@tools"]\nenabled = true\n');
+  await writeFile(join(codexWork, 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'work-stop' }] }] } }));
+  await writeFile(join(codexWork, 'AGENTS.md'), '# Codex Work\n');
+
+  let currentCodexDir = '~/codex-work';
+  const service = new PackageManagerService({
+    root: join(homeDir, '.dsh', 'dsh-agent-packages'),
+    homeDir,
+    dshHome: join(homeDir, '.dsh'),
+    codexCommand: () => 'codex-custom',
+    codexConfigDir: () => currentCodexDir,
+  });
+  await service.init();
+
+  const s1 = await service.state();
+  const codex1 = s1.harnesses.find(h => h.id === 'codex');
+  assert.equal(codex1.command, 'codex-custom');
+  assert.equal(codex1.skillsDir, join(codexWork, 'skills'));
+  assert.equal(codex1.mcpFile, join(codexWork, 'config.toml'));
+  assert.equal(codex1.hooksFile, join(codexWork, 'hooks.json'));
+  assert.equal(codex1.instructionsFile, join(codexWork, 'AGENTS.md'));
+  assert.deepEqual(s1.skills.rows.map(r => r.name), ['work-skill']);
+  assert.deepEqual(s1.mcp.rows.map(r => r.key), ['work-mcp']);
+  assert.deepEqual(s1.hooks.codex.map(h => h.command), ['work-stop']);
+  assert.deepEqual(s1.plugins.plugins.map(p => p.id), ['work-plugin@tools']);
+  assert.equal(s1.instructions.harnesses.codex.targetFile, join(codexWork, 'AGENTS.md'));
+  assert.equal(s1.instructions.harnesses.codex.exists, true);
+
+  await service.action({ type: 'mcp.save', key: 'added-mcp', harnesses: ['codex'], spec: { command: 'npx', args: ['added'] } });
+  await service.action({ type: 'hook.save', harness: 'codex', hook: { event: 'PreToolUse', command: 'work-pre' } });
+  assert.equal((await readCodexMcpServers(join(codexWork, 'config.toml')))['added-mcp'].command, 'npx');
+  assert.equal((await readCodexMcpServers(join(defaultCodexDir, 'config.toml')))['added-mcp'], undefined);
+  assert.equal(JSON.parse(await readFile(join(codexWork, 'hooks.json'), 'utf8')).hooks.PreToolUse[0].hooks[0].command, 'work-pre');
+
+  // 动态清空 codexConfigDir 时依次回落到 CODEX_HOME 和默认 ~/.codex
+  currentCodexDir = '';
+  const s2 = await service.state();
+  assert.equal(s2.harnesses.find(h => h.id === 'codex').mcpFile, join(envCodexDir, 'config.toml'));
+  assert.deepEqual(s2.skills.rows.map(r => r.name), ['env-skill']);
+
+  delete process.env.CODEX_HOME;
+  const s3 = await service.state();
+  assert.equal(s3.harnesses.find(h => h.id === 'codex').mcpFile, join(defaultCodexDir, 'config.toml'));
+  assert.deepEqual(s3.skills.rows.map(r => r.name), ['default-skill']);
+  assert.deepEqual(s3.mcp.rows.map(r => r.key), ['default-mcp']);
 });
