@@ -4,7 +4,7 @@ import z from '@deepseek-ai/schemastery';
 import { ENDPOINT, PLUGIN_ID } from './constants.mjs';
 import { PackageManagerService } from './service.mjs';
 import { apiHandler } from './api.mjs';
-import { readHarnessClaudeCommand, readHarnessClaudeConfigDir, readHarnessCodexCommand, readHarnessCodexConfigDir } from './claude-command.mjs';
+import { readHarnessClaudeCommand, readHarnessClaudeConfigDir, readHarnessCodexCommand, readHarnessCodexConfigDir, readHarnessCustomHarnesses } from './claude-command.mjs';
 
 export const name = PLUGIN_ID;
 export const inject = [];
@@ -19,6 +19,7 @@ export async function apply(ctx, config = {}) {
   // 与 dsh-harness-provider 共用 Claude Code / Codex 命令和配置目录，每次操作读取最新设置
   const manager = new PackageManagerService({
     root,
+    customHarnesses: () => readHarnessCustomHarnesses(getSettings),
     claudeCommand: () => readHarnessClaudeCommand(getSettings),
     claudeConfigDir: () => readHarnessClaudeConfigDir(getSettings),
     codexCommand: () => readHarnessCodexCommand(getSettings),

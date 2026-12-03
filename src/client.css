@@ -830,3 +830,15 @@
   .ap-tablist { gap: 6px; }
   .ap-tab { gap: 4px; padding: 0 1px; }
 }
+
+/* 自定义端数量不固定：对比格按四列换行，保留信息列与操作入口。 */
+.ap-cells.is-many { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: calc(4 * max(var(--ap-col), 64px)); }
+.ap-cells.is-many .ap-cell { width: 100%; margin-inline: 0; min-width: 0; max-width: 100%; overflow: hidden; }
+.ap-col-full, .ap-col-short, .ap-cell-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-pick-list { max-height: 60vh; overflow-y: auto; }
+.ap-cells.is-many .ap-col-full, .ap-cells.is-many .ap-col-short { max-width: 100%; }
+.ap .ap-seg:has(> :nth-child(5)) { flex-wrap: wrap; }
+@container ap (max-width: 460px) {
+  .ap-col-head.is-many { display: none; }
+  .ap-matrix-row > .ap-cells.is-many { width: 100%; grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

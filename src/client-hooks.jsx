@@ -10,7 +10,7 @@ const EVENT_SUGGESTIONS = {
   // DSH 官方 hooks 桥接支持的事件
   dsh: ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'SessionStart', 'Stop', 'SubagentStart', 'SubagentStop'],
 };
-const HOOK_HARNESSES = ['codex', 'claude-code', 'antigravity', 'dsh'];
+import { HARNESS_IDS, harnessKind } from './client-harnesses.mjs';
 
 // 新增时一次一个端；编辑时端与 Antigravity 来源名锁定，只改事件、匹配规则、命令与超时
 function HookForm({ ctx, initial, onClose }) {
@@ -41,7 +41,7 @@ function HookForm({ ctx, initial, onClose }) {
           <div className="ap-field">
             <span className="ap-field-label" id={id('harness')}>写入到</span>
             <div className="ap-seg" role="radiogroup" aria-labelledby={id('harness')}>
-              {HOOK_HARNESSES.map(h => (
+              {HARNESS_IDS.map(h => (
                 <label key={h} className={`ap-seg-item ${draft.harness === h ? 'is-on' : ''}`.trim()}>
                   <input type="radio" name={id('harness')} value={h} checked={draft.harness === h} onChange={() => set({ harness: h })} />
                   {harnessLabel(h)}
@@ -62,7 +62,7 @@ function HookForm({ ctx, initial, onClose }) {
           <div className="ap-field">
             <label htmlFor={id('event')}>事件</label>
             <input id={id('event')} className="ap-input ap-mono" list={id('events')} value={draft.event} placeholder="如 PreToolUse" onChange={e => set({ event: e.target.value })} />
-            <datalist id={id('events')}>{(EVENT_SUGGESTIONS[draft.harness] ?? []).map(e => <option key={e} value={e} />)}</datalist>
+            <datalist id={id('events')}>{(EVENT_SUGGESTIONS[harnessKind(draft.harness)] ?? []).map(e => <option key={e} value={e} />)}</datalist>
           </div>
           <div className="ap-field">
             <label htmlFor={id('matcher')}>匹配规则</label>
@@ -89,7 +89,7 @@ function HookForm({ ctx, initial, onClose }) {
 }
 
 export function newHookForm(picked) {
-  const harness = picked.find(h => HOOK_HARNESSES.includes(h)) ?? 'claude-code';
+  const harness = picked.find(h => HARNESS_IDS.includes(h)) ?? 'claude-code';
   return { harness, group: 'user', event: '', matcher: '', command: '', timeout: '' };
 }
 

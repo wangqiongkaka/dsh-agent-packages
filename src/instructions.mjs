@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, readlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { HARNESS_IDS, HARNESS_META } from './constants.mjs';
-import { composeSnippets, normalizeLineEndings } from './shared.mjs';
+import { harnessPath, harnessIds, harnessMeta, composeSnippets, normalizeLineEndings } from './shared.mjs';
 import { isPlainObject, writeFileAtomic } from './store.mjs';
 
 function sha256(text) {
@@ -20,7 +20,7 @@ function defaultHarnessConfig() {
 function normalizeConfig(input) {
   const rawHarnesses = isPlainObject(input?.harnesses) ? input.harnesses : {};
   const harnesses = {};
-  for (const harnessId of HARNESS_IDS) {
+  for (const harnessId of [...new Set([...HARNESS_IDS, ...Object.keys(rawHarnesses).filter(id => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id))])]) {
     const entry = isPlainObject(rawHarnesses[harnessId]) ? rawHarnesses[harnessId] : {};
     harnesses[harnessId] = {
       enabled: typeof entry.enabled === 'boolean' ? entry.enabled : true,
@@ -47,7 +47,7 @@ export function normalizeSnippets(list) {
       id,
       title: String(snippet.title ?? '').trim() || `片段 ${index + 1}`,
       content: normalizeLineEndings(String(snippet.content ?? '')),
-      harnesses: HARNESS_IDS.filter(h => Array.isArray(snippet.harnesses) && snippet.harnesses.includes(h)),
+      harnesses: [...new Set((Array.isArray(snippet.harnesses) ? snippet.harnesses : []).filter(h => typeof h === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(h) && !['last', 'harness'].includes(h)))],
     };
   });
 }
@@ -248,10 +248,10 @@ export async function buildInstructionsState({ store, harnessPaths }) {
   const config = await store.readConfig();
   const { snippets, migrated } = await store.readSnippets();
   const harnesses = {};
-  const summary = { enabled: HARNESS_IDS.length, synced: 0, pending: 0, symlink: 0 };
+  const summary = { enabled: harnessIds(harnessPaths).length, synced: 0, pending: 0, symlink: 0 };
 
-  for (const harnessId of HARNESS_IDS) {
-    const targetFile = harnessPaths[harnessId].instructionsFile;
+  for (const harnessId of harnessIds(harnessPaths)) {
+    const targetFile = harnessPath(harnessPaths, harnessId).instructionsFile;
     const fileInfo = await inspectTargetInstructionFile(targetFile);
     const composedContent = composeSnippets(snippets, harnessId);
     const hasSourceContent = Boolean(composedContent);
@@ -265,8 +265,8 @@ export async function buildInstructionsState({ store, harnessPaths }) {
     }
     harnesses[harnessId] = {
       id: harnessId,
-      label: HARNESS_META[harnessId].label,
-      fileName: HARNESS_META[harnessId].instructionsFileName,
+      label: harnessMeta(harnessPaths, harnessId).label,
+      fileName: harnessMeta(harnessPaths, harnessId).instructionsFileName,
       targetFile,
       exists: fileInfo.exists,
       isSymlink: fileInfo.isSymlink,
@@ -276,7 +276,7 @@ export async function buildInstructionsState({ store, harnessPaths }) {
       composedContent,
       hasSourceContent,
       status,
-      lastSyncedAt: config.harnesses[harnessId].lastSyncedAt,
+      lastSyncedAt: config.harnesses[harnessId]?.lastSyncedAt ?? null,
       readError: fileInfo.readError,
     };
   }
@@ -295,15 +295,15 @@ export async function syncInstructions({ store, harnessPaths, harnesses: request
   const config = await store.readConfig();
   const list = snippets ? normalizeSnippets(snippets) : (await store.readSnippets()).snippets;
   const targets = Array.isArray(requestedHarnesses) && requestedHarnesses.length > 0
-    ? [...new Set(requestedHarnesses.filter(id => HARNESS_IDS.includes(id)))]
-    : [...HARNESS_IDS];
+    ? [...new Set(requestedHarnesses.filter(id => harnessIds(harnessPaths).includes(id)))]
+    : [...harnessIds(harnessPaths)];
 
   const steps = [];
   const nextConfig = normalizeConfig(config);
   let configDirty = false;
 
   for (const harnessId of targets) {
-    const targetFile = harnessPaths[harnessId].instructionsFile;
+    const targetFile = harnessPath(harnessPaths, harnessId).instructionsFile;
     const warnings = [];
     const composedContent = composeSnippets(list, harnessId);
     if (!composedContent) {
@@ -360,7 +360,7 @@ export async function syncInstructions({ store, harnessPaths, harnesses: request
         harness: harnessId,
         action: 'sync',
         status: 'preview',
-        detail: `将${actionVerb}（${HARNESS_META[harnessId].instructionsFileName}）`,
+        detail: `将${actionVerb}（${harnessMeta(harnessPaths, harnessId).instructionsFileName}）`,
         output: summaryLines.join('\n'),
         warnings,
       });
@@ -381,7 +381,7 @@ export async function syncInstructions({ store, harnessPaths, harnesses: request
         harness: harnessId,
         action: 'sync',
         status: 'ok',
-        detail: `已${actionVerb}（${HARNESS_META[harnessId].instructionsFileName}）`,
+        detail: `已${actionVerb}（${harnessMeta(harnessPaths, harnessId).instructionsFileName}）`,
         output: summaryLines.join('\n'),
         warnings,
       });
@@ -404,10 +404,10 @@ export async function syncInstructions({ store, harnessPaths, harnesses: request
 }
 
 export async function importInstructionFromHarness({ harnessId, harnessPaths }) {
-  if (!HARNESS_IDS.includes(harnessId)) {
+  if (!harnessIds(harnessPaths).includes(harnessId)) {
     throw new Error(`不支持的 Harness：${harnessId}`);
   }
-  const targetFile = harnessPaths[harnessId].instructionsFile;
+  const targetFile = harnessPath(harnessPaths, harnessId).instructionsFile;
   const fileInfo = await inspectTargetInstructionFile(targetFile);
   if (fileInfo.readError) {
     throw new Error(`读取文件失败（${targetFile}）：${fileInfo.readError}`);

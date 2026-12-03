@@ -13,6 +13,12 @@
 - **不做的事**：不从 GitHub 安装 Skills / MCP、不解析仓库、不调用 AI 分析、不管理 CLI 工具（如 codegraph）的安装升级、不查 Skills / MCP 的远端版本。
 - **DSH 设置管理页**：挂载在「设置 → Skills & MCP」，支持桌面端与窄屏视图。
 
+## 自定义 Harness
+
+自动读取 `harness-plugin.customHarnesses`，除四个内置端外，支持 `kind: codex` 与 `kind: claude-code` 的自定义端。按各条目的 `id` 独立显示、`label` 命名，Skills、MCP、Hooks、插件和规则沿用对应类型的现有操作（插件仍只读）。设置变更后点击刷新即可重新读取，端选择会记住自定义 ID。
+
+目录优先级为该条目的 `configDir` > 该端 `env` 或进程中的 `CODEX_HOME` / `CLAUDE_CONFIG_DIR` > CLI 默认目录；Claude 包装命令为 reclaude 时保留账号目录探测。不继承内置端的 `codexConfigDir` / `claudeConfigDir` 覆盖值。两个端指向相同目录时，共享同一份本机配置；需要隔离时为各端设置不同的 `configDir`。自定义端从配置移除后，规则片段仍保留其 ID，恢复同 ID 时可继续使用。
+
 ## 开发与热加载
 
 ```bash

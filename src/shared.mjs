@@ -70,3 +70,9 @@ export function composeInstructionContent({ shared = '', privateContent = '' } =
   const sections = [trimBlankEdgeLines(shared), trimBlankEdgeLines(privateContent)].filter(Boolean);
   return sections.length ? `${sections.join('\n\n')}\n` : '';
 }
+
+// 路径快照同时携带端的元数据；旧调用方仍可只传内置路径。
+export const harnessIds = paths => [...HARNESS_IDS.filter(id => paths[id]?.skillsDir), ...Object.keys(paths.customHarnessPaths ?? {})];
+export const harnessPath = (paths, id) => Object.hasOwn(paths.customHarnessPaths ?? {}, id) ? paths.customHarnessPaths[id] : paths[id];
+export const harnessMeta = (paths, id) => harnessPath(paths, id)?.meta ?? HARNESS_META[id];
+export const harnessKind = (paths, id) => harnessMeta(paths, id)?.kind ?? id;

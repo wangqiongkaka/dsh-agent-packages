@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { HARNESS_IDS, HARNESS_META } from './shared.mjs';
-import { PLUGIN_HARNESSES, readPluginState } from './plugins.mjs';
+import { harnessPath, harnessIds, harnessKind, HARNESS_META } from './shared.mjs';
+import { readPluginState } from './plugins.mjs';
 import { readJsonConfig } from './config-editors.mjs';
 import { writeFileAtomic } from './store.mjs';
 
@@ -88,30 +88,35 @@ const PLUGIN_DEFAULTS = {
 
 // 各端用户级 hooks 文件；DSH 原生由官方桥接插件 @deepseek-ai/dsh-hooks-claude-code 读 <DSH_HOME>/hooks.json（Claude Code 格式，启动时读一次）
 export function hooksFiles(harnessPaths) {
-  return {
+  const files = {
     codex: join(dirname(harnessPaths.codex.mcpFile), 'hooks.json'),
     'claude-code': join(harnessPaths['claude-code'].configDir, 'settings.json'),
     antigravity: join(dirname(harnessPaths.antigravity.pluginsDir), 'hooks.json'),
     dsh: join(harnessPaths.dshHome, 'hooks.json'),
   };
+  for (const id of harnessIds(harnessPaths)) {
+    if (harnessKind(harnessPaths, id) === 'codex') files[id] = join(harnessPath(harnessPaths, id).configDir, 'hooks.json');
+    if (harnessKind(harnessPaths, id) === 'claude-code') files[id] = join(harnessPath(harnessPaths, id).configDir, 'settings.json');
+  }
+  return files;
 }
 
 // { 端: [{ event, matcher, type, command, timeout, source, file }] }
 export async function listHooks(harnessPaths) {
   const files = hooksFiles(harnessPaths);
-  const result = Object.fromEntries(HARNESS_IDS.map(h => [h, []]));
-  result['claude-code'].push(...flattenHooks((await readJson(files['claude-code']))?.hooks, { source: '用户配置', file: files['claude-code'] }, { editable: true }));
-  result.dsh.push(...flattenHooks(eventsOf(await readJson(files.dsh)), { source: '用户配置', file: files.dsh }, { editable: true }));
-  result.codex.push(...flattenHooks(eventsOf(await readJson(files.codex)), { source: '用户配置', file: files.codex }, { editable: true }));
+  const result = Object.fromEntries(harnessIds(harnessPaths).map(h => [h, []]));
+  for (const id of harnessIds(harnessPaths).filter(id => id !== 'antigravity')) {
+    result[id].push(...flattenHooks(eventsOf(await readJson(files[id])), { source: '用户配置', file: files[id] }, { editable: true }));
+  }
   // Antigravity 的 hooks.json 外层多一级来源名（如 coding-agents、impeccable）
   for (const [name, events] of Object.entries((await readJson(files.antigravity)) ?? {})) {
     if (isObj(events)) result.antigravity.push(...flattenHooks(eventsOf(events), { source: name, file: files.antigravity }, { editable: true, group: name }));
   }
   const state = await readPluginState(harnessPaths);
-  for (const harnessId of PLUGIN_HARNESSES) {
+  for (const harnessId of Object.keys(state)) {
     for (const plugin of state[harnessId].plugins) {
       if (!plugin.enabled || !plugin.installPath) continue;
-      for (const { data, file } of await pluginHookSources(plugin.installPath, PLUGIN_MANIFESTS[harnessId], PLUGIN_DEFAULTS[harnessId])) {
+      for (const { data, file } of await pluginHookSources(plugin.installPath, PLUGIN_MANIFESTS[harnessKind(harnessPaths, harnessId)], PLUGIN_DEFAULTS[harnessKind(harnessPaths, harnessId)])) {
         result[harnessId].push(...flattenHooks(eventsOf(data), { source: `插件 ${plugin.name}`, file }));
       }
     }
@@ -128,7 +133,7 @@ const label = h => HARNESS_META[h]?.label ?? h;
 
 // 读出该端配置文件与其中的「事件 → 列表」容器；文件损坏时 readJsonConfig 抛错，绝不覆盖
 async function openHooks(harnessPaths, harness, group) {
-  if (!HOOK_HARNESSES.includes(harness)) throw new Error(`${label(harness)} 没有可写入的 hooks 配置`);
+  if (!harnessIds(harnessPaths).includes(harness)) throw new Error(`${label(harness)} 没有可写入的 hooks 配置`);
   const file = hooksFiles(harnessPaths)[harness];
   const { data } = await readJsonConfig(file);
   let events;

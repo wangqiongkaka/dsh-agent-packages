@@ -1,3 +1,4 @@
+import { harnessKind } from './client-harnesses.mjs';
 import { useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { DSH_MCP_KEY_RE, isPlainObject } from './shared.mjs';
@@ -63,7 +64,7 @@ function dshPreview(key, config) {
 }
 function previewText(harnessId, key, config) {
   if (harnessId === 'dsh') return dshPreview(key, config);
-  if (harnessId === 'codex') return serializeCodexMcpSection(key, config);
+  if (harnessKind(harnessId) === 'codex') return serializeCodexMcpSection(key, config);
   return `"${key}": ${JSON.stringify(config, null, 2)}`;
 }
 
@@ -93,7 +94,7 @@ function McpForm({ ctx, initial, editing, onClose }) {
   const previews = draft.harnesses.map(h => {
     const meta = state.harnesses.find(item => item.id === h);
     try {
-      return { h, file: !editing ? meta.mcpWriteFile : h === 'dsh' ? '条目所在的补丁文件' : meta.mcpFile, text: previewText(h, key, renderMcpForHarness(h, specs[h], draft.row?.harnesses[h]?.extras)) };
+      return { h, file: !editing ? meta.mcpWriteFile : h === 'dsh' ? '条目所在的补丁文件' : meta.mcpFile, text: previewText(h, key, renderMcpForHarness(harnessKind(h), specs[h], draft.row?.harnesses[h]?.extras)) };
     } catch (cause) {
       return { h, file: !editing ? meta.mcpWriteFile : h === 'dsh' ? '条目所在的补丁文件' : meta.mcpFile, error: draft.transport === 'http' ? '填写地址后显示' : '填写命令后显示' };
     }

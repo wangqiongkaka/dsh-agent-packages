@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
-import { ENDPOINT, HARNESS_IDS, HEADER_KEY, PLUGIN_ID } from './shared.mjs';
+import { ENDPOINT, HEADER_KEY, PLUGIN_ID } from './shared.mjs';
 import { ConfirmBar, IconButton, LogPanel } from './client-ui.jsx';
 import { SkillsView } from './client-skills.jsx';
 import { McpView, newMcpForm } from './client-mcp.jsx';
@@ -8,6 +8,7 @@ import { PluginsView } from './client-plugins.jsx';
 import { HooksView, newHookForm } from './client-hooks.jsx';
 import { RulesView } from './client-rules.jsx';
 import styles from './client.css';
+import { HARNESS_IDS, updateHarnesses } from './client-harnesses.mjs';
 
 export const name = `${PLUGIN_ID}-client`;
 export const inject = ['slots', 'locale'];
@@ -42,6 +43,7 @@ async function apiRequest(input, key) {
     error.status = response.status;
     throw error;
   }
+  updateHarnesses(data.state?.harnesses ?? data.harnesses);
   return data;
 }
 
@@ -52,7 +54,7 @@ const TABS = [
   { id: 'mcp', label: 'MCP', count: (s, p) => s.mcp.rows.filter(inPicked(p)).length, attention: () => 0 },
   { id: 'hooks', label: 'Hooks', count: (s, p) => p.reduce((sum, h) => sum + (s.hooks[h]?.length ?? 0), 0), attention: () => 0 },
   { id: 'plugins', label: '插件', count: (s, p) => s.plugins.plugins.filter(row => !row.builtin && inPicked(p)(row)).length, attention: () => 0 },
-  { id: 'rules', label: '规则', count: s => s.instructions.snippets.length, attention: s => HARNESS_IDS.filter(h => ['modified', 'missing', 'symlink'].includes(s.instructions.harnesses[h].status)).length },
+  { id: 'rules', label: '规则', count: s => s.instructions.snippets.length, attention: s => s.harnesses.map(h => h.id).filter(h => ['modified', 'missing', 'symlink'].includes(s.instructions.harnesses[h].status)).length },
 ];
 
 // 工具栏下拉：原生 <details>，点页面别处或按 Esc 收起
@@ -116,7 +118,7 @@ const PICK_KEY = 'dsh-agent-packages:harnesses';
 function loadPicked() {
   try {
     const saved = JSON.parse(localStorage.getItem(PICK_KEY));
-    const ids = Array.isArray(saved) ? HARNESS_IDS.filter(h => saved.includes(h)) : [];
+    const ids = Array.isArray(saved) ? saved.filter(h => typeof h === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(h)) : [];
     if (ids.length) return ids;
   } catch { /* 存储不可用时用默认 */ }
   return [DEFAULT_PICK];
@@ -136,7 +138,7 @@ function harnessStrip(state, tab) {
 }
 
 export function PackagesPage() {
-  const [state, setState] = useState(null);
+  const [state, setSnapshot] = useState(null);
   const [sessionKey, setSessionKey] = useState('');
   const [tab, setTab] = useState('skills');
   const [search, setSearch] = useState('');
@@ -154,6 +156,14 @@ export function PackagesPage() {
   const [hookForm, setHookForm] = useState(null);
   const [ruleDrafts, setRuleDrafts] = useState({});
   const [reloadTick, setReloadTick] = useState(0);
+
+  function setState(data) {
+    setPicked(prev => {
+      const valid = prev.filter(id => data.harnesses.some(h => h.id === id));
+      return valid.length ? valid : [DEFAULT_PICK];
+    });
+    setSnapshot(data);
+  }
 
   useEffect(() => {
     try { localStorage.setItem(PICK_KEY, JSON.stringify(picked)); } catch { /* 存储不可用时只在本次生效 */ }
@@ -310,7 +320,7 @@ export function PackagesPage() {
       )}
 
       {!state ? (
-        <p className="ap-help" role="status">{error ? '请检查插件后台状态。' : '正在读取 4 端本机配置…'}</p>
+        <p className="ap-help" role="status">{error ? '请检查插件后台状态。' : '正在读取各端本机配置…'}</p>
       ) : (
         <>
           {tab !== 'rules' && (
@@ -320,7 +330,7 @@ export function PackagesPage() {
               </div>
               <div className="ap-actions ap-toolbar-actions">
                 <HarnessPicker items={harnessStrip(state, tab)} picked={picked} onChange={setPicked} />
-                <Button variant="outline" disabled={busy} title="重新读取 4 端本机配置" onClick={() => void refresh()}>刷新</Button>
+                <Button variant="outline" disabled={busy} title="重新读取各端本机配置" onClick={() => void refresh()}>刷新</Button>
                 {tab === 'mcp' && <Button variant="primary" disabled={busy || Boolean(mcpForm)} onClick={() => setMcpForm(newMcpForm(state, picked))}>添加 MCP</Button>}
                 {tab === 'hooks' && <Button variant="primary" disabled={busy || Boolean(hookForm)} onClick={() => setHookForm(newHookForm(picked))}>添加 Hook</Button>}
               </div>

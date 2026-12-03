@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { PackageManagerService } from '../src/service.mjs';
 import { readCodexMcpServers, readJsonMcpServers } from '../src/config-editors.mjs';
 import { specFromRaw } from '../src/mcp.mjs';
-import { readHarnessClaudeCommand, readHarnessClaudeConfigDir, readHarnessCodexCommand, readHarnessCodexConfigDir } from '../src/claude-command.mjs';
+import { readHarnessClaudeCommand, readHarnessClaudeConfigDir, readHarnessCodexCommand, readHarnessCodexConfigDir, readHarnessCustomHarnesses } from '../src/claude-command.mjs';
 
 // 测试只用临时目录，避免经环境变量读到本机真实的 Claude / Codex 配置
 delete process.env.CLAUDE_CONFIG_DIR;
@@ -721,4 +721,90 @@ test('dsh-harness-provider 显式配置 codexConfigDir：优先于 CODEX_HOME，
   assert.equal(s3.harnesses.find(h => h.id === 'codex').mcpFile, join(defaultCodexDir, 'config.toml'));
   assert.deepEqual(s3.skills.rows.map(r => r.name), ['default-skill']);
   assert.deepEqual(s3.mcp.rows.map(r => r.key), ['default-mcp']);
+});
+
+
+test('自定义 Harness：动态识别、独立目录、两种格式的 Skills/MCP/Hooks/插件/规则完整读写', async t => {
+  let entries = [];
+  const { homeDir, service } = await setup(t, 'ap-custom-', { customHarnesses: () => entries });
+  const codexDir = join(homeDir, 'custom-codex');
+  const claudeDir = join(homeDir, 'custom-claude');
+  entries = [
+    { id: 'custom-codex', label: '工作 Codex', kind: 'codex', command: 'work-codex', configDir: codexDir },
+    { id: 'custom-claude', label: '工作 Claude', kind: 'claude-code', command: 'work-claude', env: { CLAUDE_CONFIG_DIR: claudeDir } },
+    { id: 'custom-codex', kind: 'claude-code', command: 'ignored' },
+    { id: 'codex', kind: 'codex', command: 'ignored' },
+    { id: '../bad', kind: 'codex', command: 'ignored' },
+    { id: 'bad-kind', kind: 'other', command: 'ignored' },
+  ];
+  const settings = () => ({ describe: () => [{ ns: 'harness-plugin', value: { customHarnesses: entries } }] });
+  assert.deepEqual(readHarnessCustomHarnesses(settings), entries);
+  assert.deepEqual(readHarnessCustomHarnesses(() => { throw new Error('missing'); }), []);
+  await makeSkill(join(codexDir, 'skills'), 'private-skill');
+  const pluginDir = join(claudeDir, 'plugins', 'cache', 'private-plugin');
+  await makeSkill(join(pluginDir, 'skills'), 'plugin-skill');
+  await mkdir(join(pluginDir, 'hooks'), { recursive: true });
+  await writeFile(join(pluginDir, 'hooks', 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'plugin-hook' }] }] } }));
+  await writeFile(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'private@tools': [{ scope: 'user', version: '1', installPath: pluginDir }] } }));
+  let state = await service.state();
+  assert.equal(state.harnesses.length, 6);
+  assert.equal(state.harnesses.find(h => h.id === 'custom-codex').label, '工作 Codex');
+  assert.equal(state.skills.rows.find(r => r.name === 'plugin-skill').harnesses['custom-claude'].plugin, 'private');
+  assert.equal(state.plugins.plugins[0].harnesses['custom-claude'].version, '1');
+  assert.equal(state.hooks['custom-claude'][0].editable, false);
+  let result = await service.action({ type: 'skill.sync', name: 'private-skill', harnesses: ['custom-claude'] });
+  assert.equal(result.ok, true);
+  result = await service.action({ type: 'skill.remove', name: 'private-skill', harness: 'custom-codex' });
+  assert.equal(result.ok, false, '自定义端之间的软链依赖也要保护');
+  assert.equal((await service.action({ type: 'skill.remove', name: 'private-skill', harness: 'custom-claude' })).ok, true);
+  const spec = { transport: 'http', url: 'https://example.test/mcp', headers: { Authorization: 'demo' }, env: {}, envRefs: [] };
+  await service.action({ type: 'mcp.save', key: 'private', harnesses: ['custom-codex', 'custom-claude'], spec });
+  assert.equal((await readCodexMcpServers(join(codexDir, 'config.toml'))).private.http_headers.Authorization, 'demo');
+  assert.equal((await readJsonMcpServers(join(claudeDir, '.claude.json'))).private.type, 'http');
+  await service.action({ type: 'mcp.save', mode: 'edit', key: 'private', harnesses: ['custom-codex'], spec: { ...spec, url: 'https://example.test/changed' } });
+  await service.action({ type: 'mcp.remove', key: 'private', harness: 'custom-claude' });
+  for (const id of ['custom-codex', 'custom-claude']) {
+    await service.action({ type: 'hook.save', harness: id, hook: { event: 'Stop', command: 'echo custom' } });
+    const hook = (await service.state()).hooks[id].find(h => h.editable);
+    assert.equal(hook.command, 'echo custom');
+    await service.action({ type: 'hook.save', harness: id, ref: hook.ref, expect: hook, hook: { event: 'Stop', command: 'echo edited' } });
+    const edited = (await service.state()).hooks[id].find(h => h.editable);
+    await service.action({ type: 'hook.remove', harness: id, ref: edited.ref, expect: edited });
+  }
+  const snippets = [{ id: 'custom', title: '自定义规则', content: '只写自定义端', harnesses: ['custom-codex', 'custom-claude'] }];
+  assert.equal((await service.action({ type: 'rules.save', snippets })).ok, true);
+  assert.equal(await readFile(join(codexDir, 'AGENTS.md'), 'utf8'), '只写自定义端\n');
+  assert.equal(await readFile(join(claudeDir, 'CLAUDE.md'), 'utf8'), '只写自定义端\n');
+  assert.equal((await service.action({ type: 'rules.import', harness: 'custom-claude' })).content, '只写自定义端\n');
+  for (const file of ['.codex/config.toml', '.codex/AGENTS.md', '.claude.json', '.claude/settings.json', '.claude/CLAUDE.md']) assert.equal(await exists(join(homeDir, file)), false, file);
+  entries = [];
+  state = await service.state();
+  assert.equal(state.harnesses.length, 4);
+  assert.deepEqual(state.instructions.snippets[0].harnesses, snippets[0].harnesses, '移除端配置时仍保留规则选择');
+  await assert.rejects(service.action({ type: 'hook.save', harness: 'custom-codex' }), /不支持/);
+});
+
+
+test('自定义 Harness：默认目录不继承内置覆盖值、支持同名内部字段与 reclaude 探测', async t => {
+  const { homeDir, service } = await setup(t, 'ap-custom-paths-', {
+    codexConfigDir: '/unused/builtin-codex', claudeConfigDir: '/unused/builtin-claude',
+    execImpl: async (command, args, options) => {
+      assert.equal(command, 'rec');
+      assert.deepEqual(args, ['status', '--json']);
+      assert.equal(options.env.CUSTOM_ACCOUNT, 'test');
+      return { stdout: JSON.stringify({ global: { data_dir: '/tmp/custom-account' }, claude: { current: { device_id: 7 } } }) };
+    },
+  });
+  service.customHarnesses = [
+    { id: 'home', kind: 'codex', command: 'codex' },
+    { id: 'constructor', kind: 'claude-code', command: 'claude', configDir: '~/isolated' },
+    { id: 'account', kind: 'claude-code', command: 'rec', env: { CUSTOM_ACCOUNT: 'test' } },
+  ];
+  const state = await service.state();
+  assert.equal(state.harnesses.find(h => h.id === 'home').skillsDir, join(homeDir, '.codex', 'skills'));
+  assert.equal(state.harnesses.find(h => h.id === 'constructor').instructionsFile, join(homeDir, 'isolated', 'CLAUDE.md'));
+  assert.equal(state.harnesses.find(h => h.id === 'account').skillsDir, '/tmp/custom-account/claude/accounts/7/config/skills');
+  service.customHarnesses = service.customHarnesses.slice(0, 2);
+  await service.action({ type: 'rules.save', snippets: [{ id: 'safe', title: '安全', content: 'test', harnesses: ['constructor'] }] });
+  assert.equal(await readFile(join(homeDir, 'isolated', 'CLAUDE.md'), 'utf8'), 'test\n');
 });

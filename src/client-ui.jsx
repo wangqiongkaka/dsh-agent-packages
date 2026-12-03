@@ -1,5 +1,5 @@
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
-import { HARNESS_IDS, HARNESS_META } from './shared.mjs';
+import { HARNESS_IDS, HARNESS_META } from './client-harnesses.mjs';
 
 export function stepBadgeClass(status) {
   if (status === 'ok') return 'ap-badge ap-badge-ok';
@@ -9,7 +9,8 @@ export function stepBadgeClass(status) {
 }
 
 // 窄面板表头用短名；完整端名放在每格的 aria-label / title 里
-export const HARNESS_SHORT = { codex: 'Codex', 'claude-code': 'Claude', antigravity: 'Agy', dsh: 'DSH' };
+import { HARNESS_SHORT } from './client-harnesses.mjs';
+export { HARNESS_SHORT };
 
 const STEP_STATUS_LABELS = {
   ok: '成功',
@@ -65,7 +66,7 @@ export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_
         {children}
       </div>
       {labels ? (
-        <div className="ap-cells ap-col-head" aria-hidden="true">
+        <div className={`ap-cells ap-col-head ${harnesses.length > 4 ? 'is-many' : ''}`} aria-hidden="true">
           {harnesses.map(h => (
             <span key={h} className="ap-cell" title={HARNESS_META[h].label}>
               <span className="ap-col-full">{HARNESS_META[h].label}</span>
@@ -82,7 +83,7 @@ export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_
 // 只读状态格：cells 为 [{ harnessId, status, label, caption? }]，caption 显示在图形下方
 export function MatrixCells({ cells, ariaLabel }) {
   return (
-    <div className="ap-cells" role="group" aria-label={ariaLabel}>
+    <div className={`ap-cells ${cells.length > 4 ? 'is-many' : ''}`} role="group" aria-label={ariaLabel}>
       {cells.map(cell => (
         <span
           key={cell.harnessId}
@@ -104,7 +105,7 @@ export function MatrixCells({ cells, ariaLabel }) {
 // inert：这一端只是没有该条目、也不能在这里开启（如 MCP 不做同步），画成普通短横而不是「不可用」斜纹
 export function ToggleCells({ cells, ariaLabel, disabled }) {
   return (
-    <div className="ap-cells" role="group" aria-label={ariaLabel}>
+    <div className={`ap-cells ${cells.length > 4 ? 'is-many' : ''}`} role="group" aria-label={ariaLabel}>
       {cells.map(cell => {
         if (cell.inert) {
           return (

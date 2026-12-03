@@ -56,3 +56,10 @@ export async function reclaudeConfigDir(command, execImpl) {
     return null;
   }
 }
+
+export function readHarnessCustomHarnesses(getSettings) {
+  try {
+    const entries = getSettings()?.describe?.().find(row => row?.ns === HARNESS_PROVIDER_SETTINGS)?.value?.customHarnesses;
+    return Array.isArray(entries) ? entries : [];
+  } catch { return []; }
+}

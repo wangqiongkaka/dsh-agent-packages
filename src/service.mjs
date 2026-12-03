@@ -1,11 +1,11 @@
 import { join } from 'node:path';
 import { HARNESS_IDS, HARNESS_META, resolveClaudeCodePaths, resolveCodexPaths, resolveHarnessPaths } from './constants.mjs';
-import { composeSnippets } from './shared.mjs';
+import { harnessPath, harnessIds, harnessMeta, composeSnippets } from './shared.mjs';
 import { MODELED_KEYS } from './mcp-render.mjs';
 import { defaultExecFile } from './cli.mjs';
 import { listSkills, removeSkill, syncSkill } from './skills.mjs';
 import { listMcp, mcpHarnesses, removeMcp, saveMcp } from './mcp.mjs';
-import { PLUGIN_HARNESSES, listPlugins, pluginSkillDirs } from './plugins.mjs';
+import { listPlugins, pluginSkillDirs } from './plugins.mjs';
 import { hooksFiles, listHooks, removeHook, saveHook } from './hooks.mjs';
 import {
   InstructionsStore,
@@ -15,8 +15,6 @@ import {
 } from './instructions.mjs';
 import { HttpError } from './http.mjs';
 import { isReclaudeCommand, reclaudeConfigDir } from './claude-command.mjs';
-
-const label = harnessId => HARNESS_META[harnessId]?.label ?? harnessId;
 
 function serializeSkills({ rows, errors }) {
   return {
@@ -44,6 +42,7 @@ export class PackageManagerService {
     this.instructionsStore = new InstructionsStore(this.root);
     const staticClaudeConfigDir = typeof options.claudeConfigDir === 'string' ? options.claudeConfigDir.trim() : '';
     const staticCodexConfigDir = typeof options.codexConfigDir === 'string' ? options.codexConfigDir.trim() : '';
+    this.customHarnesses = options.customHarnesses ?? [];
     this.codexHome = typeof options.codexHome === 'string' ? options.codexHome.trim() : '';
     this.harnessPaths = resolveHarnessPaths({
       homeDir: options.homeDir,
@@ -79,7 +78,27 @@ export class PackageManagerService {
       || '';
     const claude = { ...resolveClaudeCodePaths(this.harnessPaths.home, configDir), command };
     const codex = { ...resolveCodexPaths(this.harnessPaths.home, codexConfigDir), command: codexCommand };
-    return { ...this.harnessPaths, codex, 'claude-code': claude };
+    const paths = { ...this.harnessPaths, codex, 'claude-code': claude, customHarnessPaths: Object.create(null) };
+    const entries = typeof this.customHarnesses === 'function' ? this.customHarnesses() : this.customHarnesses;
+    const seen = new Set(HARNESS_IDS);
+    for (const entry of Array.isArray(entries) ? entries : []) {
+      if (!entry || typeof entry.id !== 'string' || !/^(?!last$|harness$)[a-z0-9][a-z0-9_-]{0,63}$/.test(entry.id)
+        || seen.has(entry.id) || !['codex', 'claude-code'].includes(entry.kind) || typeof entry.command !== 'string' || !entry.command.trim()) continue;
+      seen.add(entry.id);
+      const env = { ...process.env, ...entry.env };
+      const home = entry.env?.HOME || this.harnessPaths.home;
+      let dir = typeof entry.configDir === 'string' ? entry.configDir.trim() : '';
+      dir ||= (entry.kind === 'codex' ? env.CODEX_HOME : env.CLAUDE_CONFIG_DIR) || '';
+      if (!dir && entry.kind === 'claude-code' && await isReclaudeCommand(entry.command.trim())) {
+        dir = (await reclaudeConfigDir(entry.command.trim(), (command, args, options) => this.execImpl(command, args, { ...options, env }))) || '';
+      }
+      paths.customHarnessPaths[entry.id] = {
+        ...(entry.kind === 'codex' ? resolveCodexPaths(home, dir) : resolveClaudeCodePaths(home, dir)),
+        command: entry.command.trim(),
+        meta: { ...HARNESS_META[entry.kind], id: entry.id, kind: entry.kind, label: (typeof entry.label === 'string' && entry.label.trim()) || entry.id },
+      };
+    }
+    return paths;
   }
 
   async init() {
@@ -99,19 +118,20 @@ export class PackageManagerService {
       buildInstructionsState({ store: this.instructionsStore, harnessPaths: paths }),
     ]);
     return {
-      harnesses: HARNESS_IDS.map(id => ({
+      harnesses: harnessIds(paths).map(id => ({
         id,
-        label: label(id),
-        skillsDir: paths[id].skillsDir,
+        label: harnessMeta(paths, id).label,
+        kind: harnessMeta(paths, id).kind ?? id,
+        skillsDir: harnessPath(paths, id).skillsDir,
         // DSH 原生读两层 cordis.patch.yml，新增只写 profile 那一层（mcpWriteFile）
-        mcpFile: paths[id].mcpReadFiles?.join(' + ') ?? paths[id].mcpFile ?? null,
-        mcpWriteFile: paths[id].mcpFile ?? null,
-        instructionsFile: paths[id].instructionsFile,
+        mcpFile: harnessPath(paths, id).mcpReadFiles?.join(' + ') ?? harnessPath(paths, id).mcpFile ?? null,
+        mcpWriteFile: harnessPath(paths, id).mcpFile ?? null,
+        instructionsFile: harnessPath(paths, id).instructionsFile,
         supportsMcp: mcpHarnesses(paths).includes(id),
-        supportsPlugins: PLUGIN_HARNESSES.includes(id),
+        supportsPlugins: (harnessMeta(paths, id).kind ?? id) !== 'dsh',
         hooksFile: hookFiles[id],
         // 各端插件 CLI 的命令名，提示用户手工安装时用哪个命令；Antigravity 固定为 agy
-        command: paths[id].command ?? (id === 'antigravity' ? 'agy' : ''),
+        command: harnessPath(paths, id).command ?? (id === 'antigravity' ? 'agy' : ''),
       })),
       trashDir: join(this.root, 'trash'),
       skills: serializeSkills(skills),
@@ -135,10 +155,12 @@ export class PackageManagerService {
 
   async action(input) {
     if (!input || typeof input.type !== 'string') throw new HttpError(400, '缺少操作类型 type');
-    let paths;
-    const currentPaths = async () => (paths ??= await this.currentHarnessPaths());
+    const paths = await this.currentHarnessPaths();
+    const ids = harnessIds(paths);
+    const label = id => harnessMeta(paths, id)?.label ?? id;
+    const currentPaths = async () => paths;
     const harnessOf = value => {
-      if (!HARNESS_IDS.includes(value)) throw new HttpError(400, `不支持的 Harness：${value}`);
+      if (!ids.includes(value)) throw new HttpError(400, `不支持的 Harness：${value}`);
       return value;
     };
     const done = async (message, steps = [], ok = true) => ({ ok, message, steps, state: await this.state() });
@@ -207,7 +229,7 @@ export class PackageManagerService {
         const before = (await this.instructionsStore.readSnippets()).snippets;
         const saved = await this.instructionsStore.writeSnippets(input.snippets);
         // 只写拼接结果因本次保存而变化的端；没有开启片段的端保持文件原状
-        const changed = HARNESS_IDS.filter(h => {
+        const changed = ids.filter(h => {
           const next = composeSnippets(saved, h);
           return next && next !== composeSnippets(before, h);
         });
@@ -215,7 +237,7 @@ export class PackageManagerService {
           ? (await syncInstructions({ store: this.instructionsStore, harnessPaths: await currentPaths(), harnesses: changed })).steps
           : [];
         const errorCount = steps.filter(step => step.status === 'error').length;
-        const labels = changed.map(h => HARNESS_META[h].label).join('、');
+        const labels = changed.map(h => label(h)).join('、');
         // saved：片段已存储（草稿可清除）；ok：所有需要写入的端都成功
         return {
           ok: !errorCount,
@@ -255,7 +277,7 @@ export class PackageManagerService {
 
       case 'rules.import': {
         const harnessId = typeof input.harness === 'string' ? input.harness.trim() : '';
-        if (!HARNESS_IDS.includes(harnessId)) {
+        if (!ids.includes(harnessId)) {
           throw new HttpError(400, `不支持的 Harness：${harnessId || '空'}`);
         }
         let imported;
@@ -265,7 +287,7 @@ export class PackageManagerService {
           throw new HttpError(error.message.includes('不存在') ? 404 : 400, error.message);
         }
         return {
-          message: `已读取 ${HARNESS_META[harnessId].label} 的 ${HARNESS_META[harnessId].instructionsFileName}`,
+          message: `已读取 ${label(harnessId)} 的 ${harnessMeta(paths, harnessId).instructionsFileName}`,
           ...imported,
         };
       }

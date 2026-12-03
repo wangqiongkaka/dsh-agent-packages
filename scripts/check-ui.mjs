@@ -94,7 +94,8 @@ try {
   await symlink(join(codexDir, 'AGENTS.md'), join(dshHome, 'AGENTS.md'));
   await writeFile(join(claudeDir, 'CLAUDE.md'), '# Claude 规则\n');
 
-  const service = new PackageManagerService({ root: join(dshHome, 'dsh-agent-packages'), homeDir, dshHome });
+  let customHarnesses = [];
+  const service = new PackageManagerService({ customHarnesses: () => customHarnesses, root: join(dshHome, 'dsh-agent-packages'), homeDir, dshHome });
   await service.init();
 
   const bundled = await build({
@@ -730,6 +731,47 @@ try {
   await page.evaluate(() => document.body.setAttribute('style', 'margin:0;padding:24px;background:#ffffff;color:#202631;--dsw-alias-border-l2:#d9dfe7;--dsw-alias-label-secondary:#5c6573;--dsw-alias-label-primary:#202631;--dsw-alias-bg-layer-1:#ffffff;--dsw-alias-state-active-primary:#386bdd;--dsw-alias-state-error-primary:#b32f35;--dsw-alias-state-success-primary:#18704a'));
   await page.getByRole('tab', { name: /Skills/ }).click();
   await page.screenshot({ path: 'artifacts/packages-light.png', fullPage: true });
+
+  // 7. 动态加入两种自定义端：名称、目录、表单、规则列与移动端布局。
+  const customCodex = join(homeDir, 'work-codex');
+  const customClaude = join(homeDir, 'work-claude');
+  await makeSkill(join(customCodex, 'skills'), 'custom-only');
+  await mkdir(customClaude, { recursive: true });
+  customHarnesses = [
+    { id: 'work-codex', label: '工作 Codex', kind: 'codex', command: 'work-codex', configDir: customCodex },
+    { id: 'work-claude', label: '工作 Claude', kind: 'claude-code', command: 'work-claude', configDir: customClaude },
+  ];
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await page.locator('.ap-paths-btn').click();
+  await page.locator('button[title="只看 工作 Codex"]').click();
+  await page.keyboard.press('Escape');
+  await row('custom-only').waitFor();
+  await page.reload();
+  await row('custom-only').waitFor();
+  assert.match(await page.locator('.ap-paths-btn').innerText(), /工作 Codex/, '刷新页面后保留自定义端选择');
+  await page.getByRole('tab', { name: /MCP/ }).click();
+  await page.getByRole('button', { name: '添加 MCP', exact: true }).click();
+  await page.locator('.ap-target', { hasText: '工作 Codex' }).waitFor();
+  await page.locator('.ap-editor').getByRole('button', { name: '取消' }).click();
+  await page.getByRole('tab', { name: /Hooks/ }).click();
+  await page.getByRole('button', { name: '添加 Hook', exact: true }).click();
+  assert.equal(await page.getByRole('radio', { name: '工作 Codex', exact: true }).isChecked(), true);
+  await page.locator('.ap-editor').getByRole('button', { name: '取消' }).click();
+  await page.getByRole('tab', { name: /Skills/ }).click();
+  await pickAll();
+  for (const width of [1360, 585, 390]) {
+    await page.setViewportSize({ width, height: 1000 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `自定义端 ${width}px 无横向溢出`);
+    if (width === 390) {
+      assert.equal(await page.locator('.ap-col-head').first().isVisible(), false, '手机隐藏多端表头');
+      const cells = await row('custom-only').locator('.ap-cell').evaluateAll(els => els.map(el => el.getBoundingClientRect().top));
+      assert.equal(new Set(cells).size, 3, '六端在手机按两列排成三行');
+    }
+    await page.screenshot({ path: `artifacts/packages-custom-${width}.png`, fullPage: true });
+  }
+  await page.getByRole('tab', { name: /规则/ }).click();
+  await page.getByRole('group', { name: '预览的端' }).getByRole('button', { name: '工作 Codex', exact: true }).click();
+  await page.screenshot({ path: 'artifacts/packages-custom-rules.png', fullPage: true });
 
   assert.deepEqual(pageErrors, [], `页面报错：${pageErrors.join('; ')}`);
   assert.deepEqual(failedRequests, [], `请求失败：${failedRequests.join('; ')}`);

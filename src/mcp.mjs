@@ -9,13 +9,13 @@ import {
 import { readFile } from 'node:fs/promises';
 import { isMap, isSeq, parseDocument, visit } from 'yaml';
 import { writeFileAtomic } from './store.mjs';
-import { DSH_MCP_KEY_RE, HARNESS_IDS, HARNESS_META, isPlainObject } from './shared.mjs';
+import { DSH_MCP_KEY_RE, harnessPath, harnessIds, harnessMeta, harnessKind, isPlainObject } from './shared.mjs';
 import { renderMcpForHarness as render } from './mcp-render.mjs';
 
 export const MCP_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]*$/;
 
 export function mcpHarnesses(harnessPaths) {
-  return HARNESS_IDS.filter(h => harnessPaths[h]?.mcpFile);
+  return harnessIds(harnessPaths).filter(h => harnessPath(harnessPaths, h)?.mcpFile);
 }
 
 // DSH 原生：每台服务器是 cordis.patch.yml 里一条 @deepseek-ai/dsh-mcp-client 插件配置，key 取 serverName。
@@ -184,7 +184,7 @@ export async function listMcp(harnessPaths) {
   const errors = {};
   for (const harnessId of mcpHarnesses(harnessPaths)) {
     let servers = {};
-    try { servers = await readServers(harnessPaths[harnessId]); } catch (error) {
+    try { servers = await readServers(harnessPath(harnessPaths, harnessId)); } catch (error) {
       errors[harnessId] = error.message;
     }
     for (const [key, raw] of Object.entries(servers ?? {})) {
@@ -210,8 +210,8 @@ async function writeServer(target, key, config) {
 // 从某端配置移除这个 key；页面不提供跨端同步，写入只走「添加 / 编辑」表单
 export async function removeMcp({ harnessPaths, key, harness }) {
   if (!MCP_KEY_RE.test(String(key ?? ''))) throw new Error(`MCP key 不合法：${key}`);
-  const target = harnessPaths[harness];
-  const label = HARNESS_META[harness]?.label ?? harness;
+  const target = harnessPath(harnessPaths, harness);
+  const label = harnessMeta(harnessPaths, harness)?.label ?? harness;
   if (!target?.mcpFile) throw new Error(`${label} 没有可写入的 MCP 配置文件`);
   const { rows } = await listMcp(harnessPaths);
   if (!rows.find(item => item.key === key)?.harnesses[harness]) return { detail: `${label} 没有「${key}」，无需操作` };
@@ -245,7 +245,7 @@ function normalizeSpec(spec) {
 // edit：只改一个已有该 key 的端，保留该端原有的未建模字段
 export async function saveMcp({ harnessPaths, key, spec, specs = {}, harnesses, mode = 'add' }) {
   if (!MCP_KEY_RE.test(String(key ?? ''))) throw new Error('MCP key 只能包含字母、数字、点、下划线、@ 和短横线，且以字母或数字开头');
-  const targets = (harnesses ?? []).filter(h => harnessPaths[h]?.mcpFile);
+  const targets = (harnesses ?? []).filter(h => harnessPath(harnessPaths, h)?.mcpFile);
   if (!targets.length) throw new Error('至少选择一个可写入 MCP 的端');
   if (targets.includes('dsh') && !DSH_MCP_KEY_RE.test(key)) throw new Error('DSH 原生的 MCP key 只能包含字母、数字、下划线和短横线，最长 32 位');
   const { rows } = await listMcp(harnessPaths);
@@ -254,12 +254,12 @@ export async function saveMcp({ harnessPaths, key, spec, specs = {}, harnesses, 
     if (targets.length !== 1 || !row?.harnesses[targets[0]]) throw new Error('编辑只能修改一个已有该 MCP 的端');
   } else {
     const taken = targets.filter(h => row?.harnesses[h]);
-    if (taken.length) throw new Error(`「${key}」在 ${taken.map(h => HARNESS_META[h]?.label ?? h).join('、')} 已存在，请用编辑修改`);
+    if (taken.length) throw new Error(`「${key}」在 ${taken.map(h => harnessMeta(harnessPaths, h)?.label ?? h).join('、')} 已存在，请用编辑修改`);
   }
   const steps = [];
   for (const harnessId of targets) {
     const normalized = normalizeSpec(specs?.[harnessId] ?? spec);
-    const result = await writeServer(harnessPaths[harnessId], key, render(harnessId, normalized, row?.harnesses[harnessId]?.raw));
+    const result = await writeServer(harnessPath(harnessPaths, harnessId), key, render(harnessKind(harnessPaths, harnessId), normalized, row?.harnesses[harnessId]?.raw));
     steps.push({
       harness: harnessId,
       status: 'ok',

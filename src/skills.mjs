@@ -1,6 +1,6 @@
 import { cp, lstat, mkdir, readdir, readlink, realpath, rename, rm, symlink, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { HARNESS_IDS, HARNESS_META } from './shared.mjs';
+import { harnessPath, harnessIds, harnessMeta } from './shared.mjs';
 
 async function scanSkillsDir(dir) {
   let entries;
@@ -33,9 +33,9 @@ async function scanSkillsDir(dir) {
 export async function listSkills(harnessPaths, pluginDirs = {}) {
   const rows = new Map();
   const errors = {};
-  for (const harnessId of HARNESS_IDS) {
+  for (const harnessId of harnessIds(harnessPaths)) {
     let items = [];
-    try { items = await scanSkillsDir(harnessPaths[harnessId].skillsDir); } catch (error) {
+    try { items = await scanSkillsDir(harnessPath(harnessPaths, harnessId).skillsDir); } catch (error) {
       errors[harnessId] = error.message;
     }
     for (const { dir, plugin } of pluginDirs[harnessId] ?? []) {
@@ -53,7 +53,7 @@ export async function listSkills(harnessPaths, pluginDirs = {}) {
       ...row,
       source: syncSource(row),
       consistent: reals.size <= 1,
-      complete: HARNESS_IDS.every(h => row.harnesses[h] && !row.harnesses[h].broken),
+      complete: harnessIds(harnessPaths).every(h => row.harnesses[h] && !row.harnesses[h].broken),
     };
   }).sort((a, b) => a.name.localeCompare(b.name));
   return { rows: list, errors };
@@ -69,7 +69,7 @@ function syncSource(row) {
 // 返回逐端 steps，单端失败不影响其他端
 export async function syncSkill({ harnessPaths, pluginDirs, name, harnesses }) {
   if (!Array.isArray(harnesses) || !harnesses.length) throw new Error('至少选择一个要同步到的端');
-  const bad = harnesses.find(h => !HARNESS_IDS.includes(h));
+  const bad = harnesses.find(h => !harnessIds(harnessPaths).includes(h));
   if (bad) throw new Error(`不支持的 Harness：${bad}`);
   // name 只认本机扫描到的目录名（不含路径分隔符、不会是 ..），拼进目标路径前不会越出 Skills 目录
   const row = (await listSkills(harnessPaths, pluginDirs)).rows.find(item => item.name === name);
@@ -77,14 +77,14 @@ export async function syncSkill({ harnessPaths, pluginDirs, name, harnesses }) {
   if (!row.source) throw new Error(`「${name}」只来自插件或都是失效软链，没有可同步的源目录；需要在其他端使用请在该端安装插件`);
   const steps = [];
   for (const harness of [...new Set(harnesses)]) {
-    const label = HARNESS_META[harness].label;
+    const label = harnessMeta(harnessPaths, harness).label;
     const entry = row.harnesses[harness];
-    const dest = join(harnessPaths[harness].skillsDir, name);
+    const dest = join(harnessPath(harnessPaths, harness).skillsDir, name);
     try {
       if (entry && !entry.broken) throw new Error(`${label} 已有「${name}」${entry.plugin ? `（插件 ${entry.plugin}）` : ''}，不覆盖`);
       if (entry?.plugin) throw new Error(`${label} 的「${name}」来自插件 ${entry.plugin}，请在该端处理插件`);
       if (entry?.broken) await rm(dest, { force: true });
-      await mkdir(harnessPaths[harness].skillsDir, { recursive: true });
+      await mkdir(harnessPath(harnessPaths, harness).skillsDir, { recursive: true });
       await symlink(row.source, dest, 'dir');
       steps.push({ harness, status: 'ok', detail: `已在 ${label} 建立软链 ${dest} → ${row.source}` });
     } catch (error) {
@@ -121,17 +121,17 @@ async function moveToTrash(path, trashDir, harnessId, name) {
 
 // 移除某端的一个 Skill：软链与失效软链直接删除（不动源目录）；实体目录若被其他端软链指向则拒绝，无依赖则移入回收目录
 export async function removeSkill({ harnessPaths, pluginDirs = {}, name, harness, trashDir }) {
-  if (!HARNESS_IDS.includes(harness)) throw new Error(`不支持的 Harness：${harness}`);
+  if (!harnessIds(harnessPaths).includes(harness)) throw new Error(`不支持的 Harness：${harness}`);
   if (typeof name !== 'string' || !name || name.includes('/') || name.includes('\\') || name === '.' || name === '..') {
     throw new Error(`Skill 名称不合法：${name}`);
   }
-  const label = HARNESS_META[harness].label;
+  const label = harnessMeta(harnessPaths, harness).label;
   const row = (await listSkills(harnessPaths, pluginDirs)).rows.find(item => item.name === name);
   const entry = row?.harnesses[harness];
   if (!entry) return { detail: `${label} 没有「${name}」，无需操作` };
   if (entry.plugin) throw new Error(`${label} 的「${name}」来自插件 ${entry.plugin}，请在该端处理插件`);
 
-  const dest = join(harnessPaths[harness].skillsDir, name);
+  const dest = join(harnessPath(harnessPaths, harness).skillsDir, name);
   let stat;
   try { stat = await lstat(dest); } catch (error) {
     if (error?.code === 'ENOENT') return { detail: `${label} 没有「${name}」，无需操作` };
@@ -144,9 +144,9 @@ export async function removeSkill({ harnessPaths, pluginDirs = {}, name, harness
   if (!stat.isDirectory()) throw new Error(`${dest} 不是 Skill 目录或软链，未删除`);
 
   const self = await realpath(dest);
-  const dependents = HARNESS_IDS.filter(h => h !== harness && row.harnesses[h]?.isSymlink && row.harnesses[h].real === self);
+  const dependents = harnessIds(harnessPaths).filter(h => h !== harness && row.harnesses[h]?.isSymlink && row.harnesses[h].real === self);
   if (dependents.length) {
-    throw new Error(`${dependents.map(h => HARNESS_META[h].label).join('、')} 的软链指向这个目录，请先移除这些端再删除 ${label}`);
+    throw new Error(`${dependents.map(h => harnessMeta(harnessPaths, h).label).join('、')} 的软链指向这个目录，请先移除这些端再删除 ${label}`);
   }
   const moved = await moveToTrash(dest, trashDir, harness, name);
   return { detail: `已把 ${label} 的「${name}」移入回收目录 ${moved}` };
