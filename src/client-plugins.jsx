@@ -1,4 +1,4 @@
-import { MatrixCells, MatrixGroup, RowToggle, harnessLabel } from './client-ui.jsx';
+import { MatrixCells, Matrix, MatrixGroup, RowToggle, harnessLabel } from './client-ui.jsx';
 
 // 插件由各端原生命令手工安装（各家插件框架不一致，难以做到所有端都兼容），这里只读取各端记录展示
 function versionText(row, picked) {
@@ -48,7 +48,7 @@ export function PluginsView({ ctx }) {
   };
 
   return (
-    <div className="ap-list ap-matrix">
+    <Matrix harnesses={picked} className="ap-list ap-matrix">
       <MatrixGroup title="已安装" count={installedRows.length} labels={multi} harnesses={picked} />
       {installedRows.length ? installedRows.map(renderPlugin) : (
         <p className="ap-matrix-empty">{needle ? '没有符合条件的插件。' : '还没有第三方插件。'}</p>
@@ -61,6 +61,6 @@ export function PluginsView({ ctx }) {
         </MatrixGroup>
       )}
       {builtinOpen && builtinRows.map(renderPlugin)}
-    </div>
+    </Matrix>
   );
 }

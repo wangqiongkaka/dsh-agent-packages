@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { composeSnippets } from './shared.mjs';
-import { HARNESS_IDS, HARNESS_SHORT, IconButton, MatrixCells, MatrixGroup, RowMeta, RowToggle, ToggleCells, harnessLabel, isFailedStep } from './client-ui.jsx';
+import { HARNESS_IDS, HARNESS_SHORT, IconButton, MatrixCells, Matrix, MatrixGroup, RowMeta, RowToggle, ToggleCells, harnessLabel, isFailedStep } from './client-ui.jsx';
 
 export function instructionStatusLabel(status) {
   switch (status) {
@@ -142,7 +142,7 @@ export function RulesView({ ctx, drafts, setDrafts }) {
 
   return (
     <div className="ap-rules-layout">
-      <div className="ap-list ap-matrix ap-matrix-act ap-rules-main">
+      <Matrix harnesses={HARNESS_IDS} className="ap-list ap-matrix ap-matrix-act ap-rules-main">
         <MatrixGroup
           title="规则片段"
           count={snippets.length}
@@ -229,7 +229,7 @@ export function RulesView({ ctx, drafts, setDrafts }) {
               };
             })}
           />
-          <span />
+          <div className="ap-pkg-actions" aria-hidden="true" />
           {confirmFor('rules-files')}
         </div>
 
@@ -276,7 +276,7 @@ export function RulesView({ ctx, drafts, setDrafts }) {
             </div>
           );
         })}
-      </div>
+      </Matrix>
 
       <aside className="ap-card ap-rule-preview" aria-label="最终写入预览">
         <div className="ap-preview-head">

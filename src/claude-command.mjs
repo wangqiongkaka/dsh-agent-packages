@@ -57,7 +57,12 @@ export async function reclaudeConfigDir(command, execImpl) {
   }
 }
 
-export function readHarnessCustomHarnesses(getSettings) {
+export function readHarnessCustomHarnesses(getSettings, getConfigEditor = () => null) {
+  // describe() 只投影 volatile 字段；customHarnesses 是 YAML 专属配置，须读宿主合成后的有效值。
+  try {
+    const config = getConfigEditor()?.entries?.().find(row => row?.options?.id === HARNESS_PROVIDER_SETTINGS)?.fiber?.effectiveConfig;
+    if (config) return Array.isArray(config.customHarnesses) ? config.customHarnesses : [];
+  } catch { /* 配置服务未就绪时保留 Settings 兼容入口 */ }
   try {
     const entries = getSettings()?.describe?.().find(row => row?.ns === HARNESS_PROVIDER_SETTINGS)?.value?.customHarnesses;
     return Array.isArray(entries) ? entries : [];

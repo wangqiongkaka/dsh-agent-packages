@@ -19,7 +19,7 @@ export async function apply(ctx, config = {}) {
   // 与 dsh-harness-provider 共用 Claude Code / Codex 命令和配置目录，每次操作读取最新设置
   const manager = new PackageManagerService({
     root,
-    customHarnesses: () => readHarnessCustomHarnesses(getSettings),
+    customHarnesses: () => readHarnessCustomHarnesses(getSettings, () => ctx.get('configEditor')),
     claudeCommand: () => readHarnessClaudeCommand(getSettings),
     claudeConfigDir: () => readHarnessClaudeConfigDir(getSettings),
     codexCommand: () => readHarnessCodexCommand(getSettings),

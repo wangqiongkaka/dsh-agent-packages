@@ -48,6 +48,19 @@ export function Glyph({ status }) {
   );
 }
 
+// 多端共享一个滚动面，表头与所有行保持同一列宽与滚动位置。
+export function Matrix({ harnesses, className, children }) {
+  if (harnesses.length <= 4) return <div className={className}>{children}</div>;
+  return (
+    <div className="ap-matrix-frame">
+      <p className="ap-scroll-hint">{harnesses.length} 端对比 · 左右滚动查看全部端</p>
+      <div className="ap-matrix-scroll" role="region" aria-label="各端对比，可横向滚动" tabIndex={0}>
+        <div className={`${className} ap-matrix-many`} style={{ '--ap-harness-count': harnesses.length }}>{children}</div>
+      </div>
+    </div>
+  );
+}
+
 // 分组标题行与数据行共用三列网格；第一个分组带端名表头，与标题同一行对齐（宽面板显示全称，窄面板显示简称）
 export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_IDS, open, onToggle, action, children }) {
   const heading = <>{title}{count != null && <span className="ap-group-count">{count}</span>}</>;
@@ -66,7 +79,7 @@ export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_
         {children}
       </div>
       {labels ? (
-        <div className={`ap-cells ap-col-head ${harnesses.length > 4 ? 'is-many' : ''}`} aria-hidden="true">
+        <div className="ap-cells ap-col-head" aria-hidden="true">
           {harnesses.map(h => (
             <span key={h} className="ap-cell" title={HARNESS_META[h].label}>
               <span className="ap-col-full">{HARNESS_META[h].label}</span>
@@ -75,7 +88,7 @@ export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_
           ))}
         </div>
       ) : <span />}
-      {action ? <div className="ap-group-action">{action}</div> : <span />}
+      {action ? <div className="ap-group-action ap-group-end">{action}</div> : <span className="ap-group-end" aria-hidden="true" />}
     </div>
   );
 }
@@ -83,7 +96,7 @@ export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_
 // 只读状态格：cells 为 [{ harnessId, status, label, caption? }]，caption 显示在图形下方
 export function MatrixCells({ cells, ariaLabel }) {
   return (
-    <div className={`ap-cells ${cells.length > 4 ? 'is-many' : ''}`} role="group" aria-label={ariaLabel}>
+    <div className="ap-cells" role="group" aria-label={ariaLabel}>
       {cells.map(cell => (
         <span
           key={cell.harnessId}
@@ -105,7 +118,7 @@ export function MatrixCells({ cells, ariaLabel }) {
 // inert：这一端只是没有该条目、也不能在这里开启（如 MCP 不做同步），画成普通短横而不是「不可用」斜纹
 export function ToggleCells({ cells, ariaLabel, disabled }) {
   return (
-    <div className={`ap-cells ${cells.length > 4 ? 'is-many' : ''}`} role="group" aria-label={ariaLabel}>
+    <div className="ap-cells" role="group" aria-label={ariaLabel}>
       {cells.map(cell => {
         if (cell.inert) {
           return (

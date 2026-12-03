@@ -808,3 +808,51 @@ test('自定义 Harness：默认目录不继承内置覆盖值、支持同名内
   await service.action({ type: 'rules.save', snippets: [{ id: 'safe', title: '安全', content: 'test', harnesses: ['constructor'] }] });
   assert.equal(await readFile(join(homeDir, 'isolated', 'CLAUDE.md'), 'utf8'), 'test\n');
 });
+
+test('自定义 Harness：Settings 不暴露 YAML 专属字段时，从宿主有效配置读取 Reclaude', () => {
+  const entries = [{ id: 'reclaude', label: 'Reclaude', kind: 'claude-code', command: 'reclaude', configDir: '~/reclaude-config' }];
+  const getSettings = () => ({ describe: () => [{ ns: 'harness-plugin', value: { claudeCommand: 'claude' } }] });
+  let effectiveConfig = { customHarnesses: entries };
+  const getConfigEditor = () => ({ entries: () => [{ options: { id: 'harness-plugin' }, fiber: { get effectiveConfig() { return effectiveConfig; } } }] });
+  assert.deepEqual(readHarnessCustomHarnesses(getSettings, getConfigEditor), entries);
+  effectiveConfig = { customHarnesses: [] };
+  assert.deepEqual(readHarnessCustomHarnesses(getSettings, getConfigEditor), [], '配置变化后读取最新有效值');
+  assert.deepEqual(readHarnessCustomHarnesses(getSettings, () => { throw new Error('未就绪'); }), []);
+});
+
+
+test('插件入口：Settings 缺少 customHarnesses 时，后台接口仍展示有效配置中的 Reclaude', async t => {
+  const { createServer } = await import('node:http');
+  const { once } = await import('node:events');
+  const { apply } = await import('../src/index.mjs');
+  const { base } = await setup(t, 'ap-custom-entry-');
+  const entries = [{ id: 'reclaude', label: 'Reclaude', kind: 'claude-code', command: 'reclaude', configDir: join(base, 'reclaude') }];
+  let handler;
+  const services = {
+    settings: { describe: () => [{ ns: 'harness-plugin', value: {} }], configure: () => () => {} },
+    configEditor: { entries: () => [{ options: { id: 'harness-plugin' }, fiber: { effectiveConfig: { customHarnesses: entries } } }] },
+  };
+  const ctx = {
+    get: name => services[name],
+    logger: { warn: message => assert.fail(message) },
+    inject: (names, callback) => callback({ effect: fn => fn(), settings: services.settings, webServer: { register: route => { handler = route.handler; } } }),
+  };
+  const previousEnv = { HOME: process.env.HOME, DSH_HOME: process.env.DSH_HOME };
+  try {
+    process.env.HOME = join(base, 'home');
+    process.env.DSH_HOME = join(base, 'home', '.dsh');
+    await apply(ctx, { root: join(base, 'plugin') });
+  } finally {
+    for (const [key, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+  const server = createServer(handler);
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/dsh-agent-packages`);
+  assert.equal(response.status, 200);
+  const state = await response.json();
+  assert.equal(state.harnesses.find(h => h.id === 'reclaude')?.label, 'Reclaude');
+});

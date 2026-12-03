@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
-import { HARNESS_IDS, IconButton, MatrixGroup, RowToggle, ToggleCells, harnessLabel } from './client-ui.jsx';
+import { HARNESS_IDS, IconButton, Matrix, MatrixGroup, RowToggle, ToggleCells, harnessLabel } from './client-ui.jsx';
 
 // 还没有该 Skill 的端（失效软链也算没有，同步时只删这条死链再重建）
 const missingHarnesses = row => HARNESS_IDS.filter(h => !row.harnesses[h] || (row.harnesses[h].broken && !row.harnesses[h].plugin));
@@ -166,9 +166,9 @@ export function SkillsView({ ctx }) {
   }
 
   return (
-    <div className={`ap-list ap-matrix ap-matrix-act ${multi ? '' : 'is-two'}`.trim()}>
+    <Matrix harnesses={picked} className={`ap-list ap-matrix ap-matrix-act ${multi ? '' : 'is-two'}`.trim()}>
       <MatrixGroup title="Skills" count={rows.length} labels={multi} harnesses={picked} />
       {rows.map(renderRow)}
-    </div>
+    </Matrix>
   );
 }

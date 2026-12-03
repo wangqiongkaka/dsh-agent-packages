@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { DSH_MCP_KEY_RE, isPlainObject } from './shared.mjs';
 import { formatTomlKey, renderMcpForHarness, serializeCodexMcpSection } from './mcp-render.mjs';
-import { HARNESS_IDS, IconButton, MatrixGroup, RowToggle, ToggleCells, harnessLabel } from './client-ui.jsx';
+import { HARNESS_IDS, IconButton, Matrix, MatrixGroup, RowToggle, ToggleCells, harnessLabel } from './client-ui.jsx';
 
 const TRANSPORT_OPTIONS = [
   { value: 'stdio', label: 'Stdio（本地命令）' },
@@ -384,10 +384,10 @@ export function McpView({ ctx, form, setForm }) {
         </ul>
       )}
       {rows.length ? (
-        <div className={`ap-list ap-matrix ap-matrix-act ${multi ? 'is-two' : 'is-three'}`}>
+        <Matrix harnesses={picked} className={`ap-list ap-matrix ap-matrix-act ${multi ? 'is-two' : 'is-three'}`}>
           <MatrixGroup title="MCP" count={rows.length} labels={multi} harnesses={picked} />
           {rows.map(renderRow)}
-        </div>
+        </Matrix>
       ) : (
         <div className="ap-empty">
           <p>{needle ? '没有符合条件的 MCP。' : `${picked.map(harnessLabel).join('、')} 还没有 MCP。`}</p>

@@ -759,19 +759,108 @@ try {
   await page.locator('.ap-editor').getByRole('button', { name: '取消' }).click();
   await page.getByRole('tab', { name: /Skills/ }).click();
   await pickAll();
-  for (const width of [1360, 585, 390]) {
+  for (const width of [1360, 585, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `自定义端 ${width}px 无横向溢出`);
-    if (width === 390) {
-      assert.equal(await page.locator('.ap-col-head').first().isVisible(), false, '手机隐藏多端表头');
-      const cells = await row('custom-only').locator('.ap-cell').evaluateAll(els => els.map(el => el.getBoundingClientRect().top));
-      assert.equal(new Set(cells).size, 3, '六端在手机按两列排成三行');
+    const scroller = page.locator('.ap-matrix-scroll');
+    const checkColumns = async () => {
+      const headers = await page.locator('.ap-col-head .ap-cell').evaluateAll(els => els.map(el => { const r = el.getBoundingClientRect(); return r.x + r.width / 2; }));
+      const cells = await row('custom-only').locator('.ap-cell').evaluateAll(els => els.map(el => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }));
+      assert.equal(new Set(cells.map(c => c.y)).size, 1, '所有端状态始终同一行');
+      assert.ok(cells.every((c, i) => Math.abs(c.x - headers[i]) < 1), '表头与状态一端一列严格对齐');
+    };
+    await checkColumns();
+    if (width < 760) {
+      assert.equal(await scroller.evaluate(el => el.scrollWidth > el.clientWidth), true, '空间不足时矩阵可横向滚动');
+      await scroller.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+      await checkColumns();
+      const last = row('custom-only').locator('.ap-cell').last();
+      assert.equal(await last.evaluate(el => { const r = el.getBoundingClientRect(); const s = el.closest('.ap-matrix-scroll').getBoundingClientRect(); return r.left >= s.left && r.right <= s.right; }), true, '滚动后可完整查看最后一个端');
+      await scroller.evaluate(el => { el.scrollLeft = 0; });
     }
     await page.screenshot({ path: `artifacts/packages-custom-${width}.png`, fullPage: true });
   }
   await page.getByRole('tab', { name: /规则/ }).click();
   await page.getByRole('group', { name: '预览的端' }).getByRole('button', { name: '工作 Codex', exact: true }).click();
   await page.screenshot({ path: 'artifacts/packages-custom-rules.png', fullPage: true });
+
+  // 五端（用户截图场景）和十端：首尾滚动、固定操作区与所有视图的列对齐。
+  const configuredCustom = [...customHarnesses];
+  for (const total of [5, 10]) {
+    customHarnesses = Array.from({ length: total - 4 }, (_, i) => ({ ...configuredCustom[0], id: `extra-${i}`, label: i === 0 ? 'Reclaude' : `测试端 ${i + 1}` }));
+    await page.getByRole('tab', { name: /Skills/ }).click();
+    await page.getByRole('button', { name: '刷新', exact: true }).click();
+    await page.locator('.ap-paths-btn').click();
+    await page.locator('.ap-pick-list li').last().waitFor();
+    await page.getByLabel('全部', { exact: true }).check();
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 585, height: 900 });
+    for (const tabName of [/Skills/, /MCP/, /插件/, /规则/]) {
+      await page.getByRole('tab', { name: tabName }).click();
+      const scrolling = page.locator('.ap-matrix-scroll');
+      const card = page.locator('.ap-matrix-row:has(> .ap-cells)').first();
+      const verify = async () => {
+        const positions = await card.locator(':scope > .ap-cells > .ap-cell').evaluateAll(els => els.map(el => { const r=el.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}; }));
+        const headers = await page.locator('.ap-col-head .ap-cell').evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return r.x+r.width/2;}));
+        assert.equal(positions.length, total);
+        assert.equal(new Set(positions.map(p=>p.y)).size, 1);
+        assert.ok(positions.every((p,i)=>Math.abs(p.x-headers[i])<1), `${total} 端 ${tabName} 首尾滚动均对齐`);
+        if (tabName.source === '规则') {
+          const status = page.locator('.ap-file-row');
+          const statusXs = await status.locator('.ap-cell').evaluateAll(els => els.map(el => { const r = el.getBoundingClientRect(); return r.x + r.width / 2; }));
+          assert.ok(statusXs.every((x,i) => Math.abs(x - headers[i]) < 1), '各端文件状态也与表头逐列对齐');
+          assert.equal(await status.locator('.ap-pkg-actions').count(), 1, '状态行也保留完整的固定操作占位');
+          const covered = await status.evaluate(el => {
+            const area = el.querySelector('.ap-pkg-actions');
+            const r = area.getBoundingClientRect();
+            // 避开外框的圆角裁剪，检查操作区内部的整段高度。
+            return [r.top + 2, (r.top + r.bottom) / 2, r.bottom - 2].every(y => document.elementFromPoint((r.left + r.right) / 2, y)?.closest('.ap-pkg-actions') === area);
+          });
+          assert.equal(covered, true, '状态图标和文字不能穿透右侧固定区');
+        }
+      };
+      await verify();
+      if (tabName.source === 'MCP') {
+        const coverage = await card.evaluate(el => {
+          const area = el.querySelector('.ap-pkg-actions');
+          const row = el.getBoundingClientRect();
+          const box = area.getBoundingClientRect();
+          const fixed = document.elementFromPoint(box.right - 2, row.top + 2)?.closest('.ap-pkg-actions');
+          return { fillsHeight: box.top <= row.top + 2 && box.bottom >= row.bottom - 1, covered: fixed === area };
+        });
+        assert.equal(coverage.fillsHeight, true, '固定操作栏覆盖整行高度，不只覆盖图标');
+        assert.equal(coverage.covered, true, '操作栏空白位置不能露出或点击后面的状态格');
+        assert.equal(await page.locator('.ap-matrix-group').first().locator('.ap-group-end').count(), 1, '表头也有完整的固定操作区');
+        await card.hover();
+        const colors = await card.evaluate(el => [el, el.querySelector('.ap-row-main'), el.querySelector('.ap-pkg-actions')].map(n => getComputedStyle(n).backgroundColor));
+        assert.equal(new Set(colors).size, 1, '悬停时整行和左右固定区底色相同');
+      }
+      if (tabName.source === '规则') {
+        await scrolling.evaluate(el => { el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2; });
+        await verify();
+        await scrolling.evaluate(el => { el.scrollLeft = 0; });
+      }
+      const name = await card.locator('.ap-row-main').boundingBox();
+      await scrolling.evaluate(el=>{el.scrollLeft=el.scrollWidth;});
+      await verify();
+      const scrolledName = await card.locator('.ap-row-main').boundingBox();
+      assert.ok(Math.abs(name.x-scrolledName.x)<16, '横向滚动时名称保持可见');
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      if (total === 5 && ['Skills', 'MCP', '规则'].includes(tabName.source)) {
+        await page.mouse.move(0, 0);
+        await page.screenshot({path: `artifacts/packages-five-${tabName.source.toLowerCase()}-scrolled.png`});
+      }
+      await scrolling.evaluate(el=>{el.scrollLeft=0;});
+      if (total === 5 && ['Skills', 'MCP', '规则'].includes(tabName.source)) {
+        await page.mouse.move(0, 0);
+        await page.screenshot({path: `artifacts/packages-five-${tabName.source.toLowerCase()}.png`});
+        if (tabName.source === 'MCP') {
+          await card.hover();
+          await page.screenshot({path: 'artifacts/packages-five-mcp-hover.png'});
+        }
+      }
+    }
+  }
 
   assert.deepEqual(pageErrors, [], `页面报错：${pageErrors.join('; ')}`);
   assert.deepEqual(failedRequests, [], `请求失败：${failedRequests.join('; ')}`);
