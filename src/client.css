@@ -903,7 +903,21 @@
   padding: 4px 0 6px;
   background: var(--ap-bg);
 }
-.ap-scroll-hint { margin: 0; color: var(--ap-muted); font-size: 12px; min-width: 0; }
+.ap-scroll-hint { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--ap-muted); font-size: 12px; min-width: 0; }
+.ap-scroll-count { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ap-scroll-tip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-kbd {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid var(--ap-line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 15px;
+  color: var(--ap-text);
+}
 .ap-scroll-nav { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .ap-scroll-btn {
   appearance: none;

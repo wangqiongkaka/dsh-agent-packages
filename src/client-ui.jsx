@@ -112,7 +112,10 @@ function ScrollableMatrix({ harnesses, className, children }) {
     <div className="ap-matrix-frame">
       {nav.overflow && (
         <div className="ap-scroll-bar">
-          <span className="ap-scroll-hint">{harnesses.length} 端对比 · 悬停表头或按住 Shift 滚轮横移</span>
+          <span className="ap-scroll-hint">
+            <span className="ap-badge ap-scroll-count" title={`共 ${harnesses.length} 端对比`}>{harnesses.length} 端</span>
+            <span className="ap-scroll-tip">悬停表头或按住 <kbd className="ap-kbd">Shift</kbd> 滚轮横移</span>
+          </span>
           <div className="ap-scroll-nav" role="group" aria-label="横向滚动端列">
             <button type="button" className="ap-scroll-btn" aria-label="向左滚动端列" disabled={!nav.left} onClick={() => stepScroll(-1)}>
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">

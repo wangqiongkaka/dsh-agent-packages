@@ -815,6 +815,10 @@ try {
         const leftBtn = scrollBar.getByRole('button', { name: '向左滚动端列' });
         const rightBtn = scrollBar.getByRole('button', { name: '向右滚动端列' });
         await scrollBar.waitFor();
+        const count = scrollBar.locator('.ap-scroll-count');
+        assert.equal((await count.textContent()).trim(), `${customHarnesses.length + 4} 端`, '提示栏左侧用徽章显示当前对比的端数');
+        assert.equal(await count.evaluate(el => el.scrollWidth <= el.clientWidth), true, '端数徽章完整显示，不被操作提示挤压截断');
+        await scrollBar.screenshot({ path: 'artifacts/packages-custom-scroll-hint.png' });
         assert.equal(await leftBtn.isDisabled(), true, '初始在最左端时左移按钮禁用');
         assert.equal(await rightBtn.isDisabled(), false, '存在右侧溢出时右移按钮可用');
         const headBox = await page.locator('.ap-col-head').boundingBox();
