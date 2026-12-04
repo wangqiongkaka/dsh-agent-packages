@@ -204,7 +204,15 @@ export class PackageManagerService {
 
       case 'mcp.save': {
         try {
-          const { steps } = await saveMcp({ harnessPaths: await currentPaths(), key: input.key, spec: input.spec, specs: input.specs, harnesses: input.harnesses, mode: input.mode === 'edit' ? 'edit' : 'add' });
+          const { steps } = await saveMcp({
+            harnessPaths: await currentPaths(),
+            key: input.key,
+            spec: input.spec,
+            specs: input.specs,
+            configs: input.configs,
+            harnesses: input.harnesses,
+            mode: input.mode === 'edit' ? 'edit' : 'add',
+          });
           return done(`已把「${input.key}」写入 ${steps.map(step => label(step.harness)).join('、')}`, steps);
         } catch (error) {
           throw new HttpError(400, error.message);

@@ -534,9 +534,9 @@
 .ap-editor-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 14px; }
 .ap-editor-head h3 { font-size: 16px; font-weight: 600; }
 .ap-form-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 20px; }
-.ap-form-main { flex: 999 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.ap-form-main { flex: 1.25 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .ap-form-side {
-  flex: 1 1 240px;
+  flex: 1 1 320px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -553,6 +553,7 @@
 .ap-preview-fold > summary::-webkit-details-marker { display: none; }
 .ap-preview-fold > .ap-help { margin-top: 6px; }
 .ap-preview-item { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ap-preview-item-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
 .ap-preview-title { font-size: 12px; color: var(--ap-muted); overflow-wrap: anywhere; }
 .ap-code {
   margin: 0;
@@ -564,7 +565,32 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.ap-code-editor {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 88px;
+  max-height: 360px;
+  padding-bottom: 12px;
+  color: var(--ap-text);
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow: auto;
+  resize: vertical;
+  field-sizing: content;
+  tab-size: 2;
+}
+.ap-code-editor:focus {
+  border-color: color-mix(in srgb, var(--ap-accent) 65%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--ap-accent) 35%, transparent);
+  outline-offset: -1px;
+}
+.ap-code-editor.is-bad:focus {
+  border-color: var(--ap-error);
+  outline-color: color-mix(in srgb, var(--ap-error) 35%, transparent);
+}
 .ap-code.is-bad { margin-top: 6px; border-color: color-mix(in srgb, var(--ap-error) 40%, transparent); }
+.ap-code-editor.is-bad { margin-top: 0; border-color: var(--ap-error); }
 .ap-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .ap-field label,
 .ap-field-label { font-size: 12px; font-weight: 500; color: var(--ap-muted); }
@@ -661,7 +687,19 @@
 .ap-rule-new { display: block; padding: 12px 14px; }
 .ap-rule-editor-actions { justify-content: flex-end; }
 .ap-rule-editor-actions > .ap-help { margin-right: auto; }
-.ap-file-row { min-height: 0; padding-top: 10px; padding-bottom: 10px; }
+.ap-file-row { min-height: 0; padding-top: 10px; padding-bottom: 10px; border-top-color: var(--ap-line); background: var(--ap-subtle); }
+.ap-file-actions { flex-direction: column; justify-content: center; align-items: flex-end; gap: 4px; }
+.ap-file-row .ap-file-actions button {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: 26px;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 1.25;
+  border-radius: 6px;
+  text-align: center;
+}
 .ap-unmanaged-row .ap-row-main { display: flex; flex-direction: column; }
 .ap-instr-path { font-size: 12px; color: var(--ap-muted); overflow-wrap: anywhere; }
 .ap-instr-editor { min-height: 170px; max-height: 60vh; field-sizing: content; line-height: 1.55; tab-size: 2; }
@@ -777,8 +815,9 @@
   /* 只读已安装格（如插件）：手机端与开关格一致，横向「✓ 端名」且端名同为绿色；带状态文字的三层格保持纵向 */
   .ap-matrix-row > .ap-cells .ap-cell-static.is-ok:not(:has(.ap-cell-caption)) { flex-direction: row; }
   .ap-cell-static.is-ok:not(:has(.ap-cell-caption)) .ap-cell-label { color: inherit; }
-  /* 带状态文字的只读格（规则「各端文件」）：图形 + 状态文字 + 端名三层，给足高度不挤压 */
+  /* 带状态文字的只读格（规则「写入状态」）：图形 + 状态文字 + 端名三层，给足高度不挤压 */
   .ap-matrix-row > .ap-cells .ap-cell-static:has(.ap-cell-caption) { height: 52px; }
+  .ap-file-row .ap-file-actions button { min-height: 36px; }
   .ap-confirm, .ap-row-error, .ap-row-detail, .ap-sync-panel { margin-left: 0; }
   .ap-confirm, .ap-row-error, .ap-row-detail { padding-left: 0; }
   .ap-confirm, .ap-row-error { padding-left: 12px; }
@@ -810,6 +849,7 @@
   .ap-seg { display: flex; flex-wrap: nowrap; align-self: stretch; }
   .ap-seg-item { flex: 1 1 0; justify-content: center; min-height: 40px; padding: 0 8px; }
   .ap-kv-acts .ap-link-btn { min-height: 40px; }
+  .ap-preview-item-head .ap-link-btn { min-height: 36px; padding: 0 4px; }
   .ap-editor { padding: 14px 12px; }
   /* 「将写入」手机上默认收起、点标题行展开：恢复原生折叠，标题行可点并带箭头 */
   .ap-preview-fold::details-content { content-visibility: hidden; }
@@ -831,24 +871,72 @@
   .ap-tab { gap: 4px; padding: 0 1px; }
 }
 
-/* 多端共用一个横向滚动面，端名与状态永远一一对应。 */
-.ap-matrix-scroll { min-width: 0; max-width: 100%; overflow: auto; border: 1px solid var(--ap-line); border-radius: 12px; scrollbar-color: var(--ap-muted) var(--ap-bg); }
+/* 多端共用一个横向滚动面，端名与状态永远一一对应；仅在溢出时显示吸顶横移控件并给底部滚动条留出安全空间。 */
+.ap-matrix-scroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 1px solid var(--ap-line);
+  border-radius: 12px;
+  background: var(--ap-bg);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ap-text) 26%, transparent) transparent;
+}
+.ap-matrix-scroll.is-overflowing { padding-bottom: 12px; }
+.ap-matrix-scroll.is-overflowing .ap-matrix-many > :last-child { border-bottom: 1px solid var(--ap-row-line); }
+.ap-matrix-scroll.can-left .ap-row-main,
+.ap-matrix-scroll.can-left .ap-group-title { border-right-color: color-mix(in srgb, var(--ap-text) 22%, transparent); }
+.ap-matrix-scroll.can-right .ap-pkg-actions,
+.ap-matrix-scroll.can-right .ap-group-end { border-left-color: color-mix(in srgb, var(--ap-text) 22%, transparent); }
 .ap-matrix-scroll:focus-visible { outline: 2px solid var(--ap-accent); outline-offset: 2px; }
 .ap-matrix-frame { min-width: 0; max-width: 100%; }
 .ap-matrix-frame:has(.ap-rules-main) { flex: 999 1 520px; }
-.ap-scroll-hint { margin: 0 0 6px; color: var(--ap-muted); font-size: 12px; }
-.ap-matrix-many {
-  --ap-col: 72px;
-  --ap-name-col: 200px;
+.ap-scroll-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0 6px;
+  background: var(--ap-bg);
+}
+.ap-scroll-hint { margin: 0; color: var(--ap-muted); font-size: 12px; min-width: 0; }
+.ap-scroll-nav { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.ap-scroll-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--ap-line);
+  border-radius: 6px;
+  background: var(--ap-bg);
+  color: var(--ap-text);
+  cursor: pointer;
+}
+.ap-scroll-btn:hover:not(:disabled) {
+  background: var(--ap-hover);
+  border-color: color-mix(in srgb, var(--ap-text) 24%, transparent);
+}
+.ap-scroll-btn:disabled { opacity: 0.35; cursor: default; }
+.ap-matrix-many,
+.ap-matrix.ap-matrix-many {
+  --ap-col: 60px;
+  --ap-name-col: 164px;
   --ap-action-col: 0px;
   --ap-end-col: calc(var(--ap-action-col) + 20px);
   min-width: calc(var(--ap-name-col) + var(--ap-harness-count) * var(--ap-col) + var(--ap-end-col));
   grid-template-columns: minmax(var(--ap-name-col), 1fr) auto var(--ap-end-col);
   border: 0; border-radius: 0; overflow: visible;
 }
-.ap-matrix.ap-matrix-many { grid-template-columns: minmax(var(--ap-name-col), 1fr) auto var(--ap-end-col); }
 .ap-matrix-many > .ap-matrix-row, .ap-matrix-many > .ap-matrix-group { padding: 0; column-gap: 0; --ap-fixed-bg: var(--ap-bg); }
 .ap-matrix-many > .ap-matrix-group { --ap-fixed-bg: var(--ap-subtle); }
+.ap-matrix-many > .ap-file-row { --ap-fixed-bg: var(--ap-subtle); background: var(--ap-subtle); }
 .ap-matrix-many > .ap-pkg-card:hover { --ap-fixed-bg: color-mix(in srgb, var(--ap-text) 2.5%, var(--ap-bg)); background: var(--ap-fixed-bg); }
 .ap-matrix-many .ap-row-main, .ap-matrix-many .ap-group-title,
 .ap-matrix-many .ap-pkg-actions, .ap-matrix-many .ap-group-end {
@@ -858,6 +946,8 @@
 .ap-matrix-many .ap-row-main, .ap-matrix-many .ap-group-title { left: 0; padding-left: 14px; border-right: 1px solid var(--ap-row-line); }
 .ap-matrix-many .ap-pkg-actions, .ap-matrix-many .ap-group-end { right: 0; width: var(--ap-end-col); border-left: 1px solid var(--ap-row-line); }
 .ap-matrix-many .ap-col-head { min-height: 38px; }
+.ap-matrix-many .ap-col-full { display: none; }
+.ap-matrix-many .ap-col-short { display: inline; }
 .ap-matrix-many.ap-matrix-act { --ap-action-col: 40px; }
 .ap-matrix-many.ap-matrix-act.is-two { --ap-action-col: 76px; }
 .ap-matrix-many.ap-rules-main { --ap-action-col: 104px; }
@@ -868,7 +958,9 @@
 .ap-pick-list { max-height: 60vh; overflow-y: auto; }
 .ap .ap-seg:has(> :nth-child(5)) { flex-wrap: wrap; }
 @container ap (max-width: 460px) {
-  .ap-matrix-many { display: grid; --ap-name-col: 140px; }
+  .ap-matrix-many,
+  .ap-matrix.ap-matrix-many { display: grid; --ap-name-col: 140px; }
+  .ap-scroll-btn { width: 32px; height: 32px; }
   .ap-matrix-many .ap-matrix-group, .ap-matrix-many .ap-matrix-row { display: grid; grid-template-columns: subgrid; padding: 0; column-gap: 0; }
   .ap-matrix-many .ap-matrix-group > .ap-group-title { flex: initial; }
   .ap-matrix-many .ap-col-head { display: flex; }

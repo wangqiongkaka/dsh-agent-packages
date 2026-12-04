@@ -198,23 +198,6 @@ export function RulesView({ ctx, drafts, setDrafts }) {
           );
         })}
 
-        <MatrixGroup title="各端文件">
-          <span className="ap-group-note">与片段拼接结果对比</span>
-          {pending.length > 0 && (
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => ask('rules-files', `将按片段重写 ${pending.map(h => `${files[h].label} 的 ${files[h].fileName}`).join('、')}，覆盖其中的外部修改。`, '确认同步', () => sync(pending))}
-            >
-              {pendingKey === 'rules.sync' ? '同步中…' : `同步 ${pending.length} 端`}
-            </Button>
-          )}
-          {writeFailed.length > 0 && (
-            <Button variant="primary" disabled={busy} onClick={() => sync(writeFailed)}>
-              {pendingKey === 'rules.sync' ? '重试中…' : `重试写入 ${writeFailed.map(h => HARNESS_SHORT[h]).join('、')}`}
-            </Button>
-          )}
-        </MatrixGroup>
         <div className="ap-matrix-row ap-file-row">
           <div className="ap-row-main"><span className="ap-help">写入状态</span></div>
           <MatrixCells
@@ -229,7 +212,22 @@ export function RulesView({ ctx, drafts, setDrafts }) {
               };
             })}
           />
-          <div className="ap-pkg-actions" aria-hidden="true" />
+          <div className="ap-pkg-actions ap-file-actions" aria-hidden={!(pending.length || writeFailed.length) || undefined}>
+            {pending.length > 0 && (
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => ask('rules-files', `将按片段重写 ${pending.map(h => `${files[h].label} 的 ${files[h].fileName}`).join('、')}，覆盖其中的外部修改。`, '确认同步', () => sync(pending))}
+              >
+                {pendingKey === 'rules.sync' ? '同步中…' : `同步 ${pending.length} 端`}
+              </Button>
+            )}
+            {writeFailed.length > 0 && (
+              <Button variant="primary" disabled={busy} onClick={() => sync(writeFailed)}>
+                {pendingKey === 'rules.sync' ? '重试中…' : `重试写入 ${writeFailed.map(h => HARNESS_SHORT[h]).join('、')}`}
+              </Button>
+            )}
+          </div>
           {confirmFor('rules-files')}
         </div>
 

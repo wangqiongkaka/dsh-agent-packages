@@ -10,7 +10,9 @@ import { readFile } from 'node:fs/promises';
 import { isMap, isSeq, parseDocument, visit } from 'yaml';
 import { writeFileAtomic } from './store.mjs';
 import { DSH_MCP_KEY_RE, harnessPath, harnessIds, harnessMeta, harnessKind, isPlainObject } from './shared.mjs';
-import { renderMcpForHarness as render } from './mcp-render.mjs';
+import { DSH_JS_TAG as JS_TAG, renderMcpForHarness as render, specFromRaw, validateDirectMcpConfig } from './mcp-render.mjs';
+
+export { specFromRaw } from './mcp-render.mjs';
 
 export const MCP_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]*$/;
 
@@ -21,12 +23,6 @@ export function mcpHarnesses(harnessPaths) {
 // DSH 原生：每台服务器是 cordis.patch.yml 里一条 @deepseek-ai/dsh-mcp-client 插件配置，key 取 serverName。
 // !!js 标签（如 !!js process.env.TOKEN）读出为文本 "!!js …"，写回时还原为标签，不执行
 const DSH_MCP = '@deepseek-ai/dsh-mcp-client';
-const JS_TAG = {
-  tag: 'tag:yaml.org,2002:js',
-  resolve: source => `!!js ${source}`,
-  identify: () => false,
-  stringify: item => String(item.value).replace(/^!!js /, ''),
-};
 
 async function readDshDoc(file) {
   let text;
@@ -143,35 +139,6 @@ async function readServers(target) {
   return target.mcpFormat === 'toml' ? readCodexMcpServers(target.mcpFile) : readJsonMcpServers(target.mcpFile);
 }
 
-// 某端原始配置 → 统一定义；"${KEY}"、DSH 的 "!!js process.env.KEY"（可带 ?? ''）与 Codex env_vars 视为宿主机环境变量引用
-export function specFromRaw(raw = {}) {
-  const env = {};
-  const envRefs = Array.isArray(raw.env_vars) ? raw.env_vars.map(String) : [];
-  if (isPlainObject(raw.env)) {
-    for (const [key, value] of Object.entries(raw.env)) {
-      const ref = /^(?:\$\{([A-Za-z_][A-Za-z0-9_]*)\}|!!js process\.env\.([A-Za-z_][A-Za-z0-9_]*)(?: \?\? '')?)$/.exec(String(value));
-      if (ref && (ref[1] ?? ref[2]) === key) envRefs.push(key);
-      else if (typeof value === 'string') env[key] = value;
-    }
-  }
-  const headers = {};
-  for (const source of [raw.headers, raw.http_headers]) {
-    if (!isPlainObject(source)) continue;
-    for (const [key, value] of Object.entries(source)) {
-      if (value !== undefined && value !== null && typeof value !== 'object') headers[key] = String(value);
-    }
-  }
-  return {
-    transport: raw.url ? 'http' : 'stdio',
-    command: typeof raw.command === 'string' ? raw.command : '',
-    args: Array.isArray(raw.args) ? raw.args.map(String) : [],
-    url: typeof raw.url === 'string' ? raw.url : '',
-    env,
-    envRefs: [...new Set(envRefs)].sort(),
-    headers,
-  };
-}
-
 // 一致性只比较变量名，不比较变量值：同一个变量按端取不同的值（如 HINDSIGHT_MCP_HARNESS）是有意为之
 const specKey = spec => JSON.stringify({
   ...spec,
@@ -241,10 +208,11 @@ function normalizeSpec(spec) {
 }
 
 // 手工添加 / 编辑，页面不做跨端同步：
-// add：写入所选的多端，key 在其中任一端已存在就拒绝（避免覆盖）；specs 可按端给出各自的定义（同一变量各端取不同的值）
+// add：写入所选的多端，key 在其中任一端已存在就拒绝（避免覆盖）；specs 可按端给出各自的定义，configs 可直传编辑后的单端原始配置
 // edit：只改一个已有该 key 的端，保留该端原有的未建模字段
-export async function saveMcp({ harnessPaths, key, spec, specs = {}, harnesses, mode = 'add' }) {
+export async function saveMcp({ harnessPaths, key, spec, specs = {}, configs, harnesses, mode = 'add' }) {
   if (!MCP_KEY_RE.test(String(key ?? ''))) throw new Error('MCP key 只能包含字母、数字、点、下划线、@ 和短横线，且以字母或数字开头');
+  if (configs !== undefined && !isPlainObject(configs)) throw new Error('configs 参数格式不正确');
   const targets = (harnesses ?? []).filter(h => harnessPath(harnessPaths, h)?.mcpFile);
   if (!targets.length) throw new Error('至少选择一个可写入 MCP 的端');
   if (targets.includes('dsh') && !DSH_MCP_KEY_RE.test(key)) throw new Error('DSH 原生的 MCP key 只能包含字母、数字、下划线和短横线，最长 32 位');
@@ -258,8 +226,12 @@ export async function saveMcp({ harnessPaths, key, spec, specs = {}, harnesses, 
   }
   const steps = [];
   for (const harnessId of targets) {
-    const normalized = normalizeSpec(specs?.[harnessId] ?? spec);
-    const result = await writeServer(harnessPath(harnessPaths, harnessId), key, render(harnessKind(harnessPaths, harnessId), normalized, row?.harnesses[harnessId]?.raw));
+    const kind = harnessKind(harnessPaths, harnessId);
+    const hasDirect = Boolean(configs && Object.hasOwn(configs, harnessId) && configs[harnessId] !== undefined);
+    const nextConfig = hasDirect
+      ? validateDirectMcpConfig(kind, key, configs[harnessId])
+      : render(kind, normalizeSpec(specs?.[harnessId] ?? spec), row?.harnesses[harnessId]?.raw);
+    const result = await writeServer(harnessPath(harnessPaths, harnessId), key, nextConfig);
     steps.push({
       harness: harnessId,
       status: 'ok',

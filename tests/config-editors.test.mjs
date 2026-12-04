@@ -13,6 +13,11 @@ import {
   upsertCodexMcpServer,
   upsertJsonMcpServer,
 } from '../src/config-editors.mjs';
+import {
+  formatMcpPreview,
+  parseMcpPreviewText,
+  validateDirectMcpConfig,
+} from '../src/mcp-render.mjs';
 
 test('JSON MCP 局部合并保留宿主其他字段并支持 dryRun 和安全移除', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'ap-json-'));
@@ -228,4 +233,49 @@ test('Codex TOML 支持内联表、点分键、多行单引号数组、引号内
     'X-Extra': 'yes',
   });
   assert.deepEqual(afterRoundTrip['api-to-mcp'].env_http_headers, { Authorization: 'MY_TOKEN' });
+});
+
+test('parseMcpPreviewText 与 formatMcpPreview 支持 DSH YAML / Codex TOML / JSON 编辑与严格校验', () => {
+  const dshCfg = {
+    transport: 'streamable-http',
+    url: 'https://example.com/mcp',
+    headers: { Authorization: 'Bearer token' },
+    env: { API_KEY: "!!js process.env.API_KEY ?? ''" },
+    timeout: 15000,
+  };
+  const dshText = formatMcpPreview('dsh', 'web-api', dshCfg);
+  const dshParsed = parseMcpPreviewText('dsh', 'web-api', dshText);
+  assert.deepEqual(dshParsed.config, dshCfg);
+  assert.deepEqual(dshParsed.spec.headers, { Authorization: 'Bearer token' });
+  assert.deepEqual(dshParsed.spec.envRefs, ['API_KEY']);
+  assert.deepEqual(dshParsed.extras, { timeout: 15000 });
+
+  assert.throws(() => parseMcpPreviewText('dsh', 'web-api', 'config:\n  serverName: "other"\n  transport: "stdio"\n  command: "npx"'), /serverName/);
+  assert.throws(() => parseMcpPreviewText('dsh', 'web-api', 'config:\n  serverName: "web-api"\n  transport: "stdio"\n  command: "npx"\nextra: true'), /只能在 config 下编辑/);
+  assert.throws(() => parseMcpPreviewText('dsh', 'web-api', 'config:\n  serverName: "web-api"\n  transport: "stdio"\n  command: "npx"\n  env:\n    BAD: !!js eval("1")'), /!!js/);
+  assert.throws(() => parseMcpPreviewText('dsh', 'web-api', 'config:\n  serverName: "web-api"\n  transport: "stdio"\n  command: "npx"\n  __proto__:\n    polluted: 1'), /不安全/);
+
+  const codexCfg = {
+    url: 'https://example.com/mcp',
+    http_headers: { Authorization: 'Bearer codex-token' },
+    startup_timeout_sec: 30,
+  };
+  const codexText = formatMcpPreview('codex', 'web-api', codexCfg);
+  const codexParsed = parseMcpPreviewText('codex', 'web-api', codexText);
+  assert.deepEqual(codexParsed.config, codexCfg);
+  assert.deepEqual(codexParsed.extras, { startup_timeout_sec: 30 });
+
+  assert.throws(() => parseMcpPreviewText('codex', 'web-api', 'url = "https://example.com/mcp"'), /\[mcp_servers\.web-api\]/);
+  assert.throws(() => parseMcpPreviewText('codex', 'web-api', '[mcp_servers.other]\nurl = "https://example.com/mcp"'), /不能修改 Server key/);
+  assert.throws(() => parseMcpPreviewText('codex', 'web-api', '[mcp_servers.web-api]\ncommand = npx'), /字符串需加引号/);
+  assert.throws(() => parseMcpPreviewText('codex', 'web-api', '[mcp_servers.web-api]\ncommand = "npx"\nargs = ["-y"'), /括号/);
+
+  const claudeCfg = { type: 'http', url: 'https://example.com/mcp', alwaysLoad: true };
+  const claudeText = formatMcpPreview('claude-code', 'web-api', claudeCfg);
+  assert.deepEqual(parseMcpPreviewText('claude-code', 'web-api', claudeText).config, claudeCfg);
+  assert.deepEqual(parseMcpPreviewText('claude-code', 'web-api', JSON.stringify(claudeCfg)).config, claudeCfg);
+  assert.throws(() => parseMcpPreviewText('claude-code', 'web-api', '"other": {"command": "npx"}'), /Server key/);
+  assert.throws(() => parseMcpPreviewText('claude-code', 'web-api', '"web-api": {"type": "http", "command": "npx"}'), /url/);
+  assert.throws(() => parseMcpPreviewText('claude-code', 'web-api', '{"web-api": {"command": "npx", "__proto__": {"x": 1}}}'), /不安全/);
+  assert.throws(() => validateDirectMcpConfig('antigravity', 'web-api', { url: 'https://x', headers: { Bad: 123 } }), /字符串/);
 });

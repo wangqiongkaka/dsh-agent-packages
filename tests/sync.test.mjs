@@ -856,3 +856,83 @@ test('插件入口：Settings 缺少 customHarnesses 时，后台接口仍展示
   const state = await response.json();
   assert.equal(state.harnesses.find(h => h.id === 'reclaude')?.label, 'Reclaude');
 });
+
+test('mcp.save 支持直传 configs 写回额外字段/删除 extra 并校验拒绝非法配置', async t => {
+  const { homeDir, dshHome, service } = await setup(t, 'ap-mcp-direct-');
+  const dshProfilePatch = join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml');
+  const customCodex = join(homeDir, 'custom-codex');
+  await mkdir(join(dshHome, 'profiles', 'desktop'), { recursive: true });
+  await mkdir(customCodex, { recursive: true });
+  await writeFile(join(homeDir, '.claude.json'), JSON.stringify({
+    mcpServers: {
+      demo: { type: 'stdio', command: 'npx', args: ['-y', 'demo'], alwaysLoad: true },
+    },
+  }, null, 2));
+  await writeFile(dshProfilePatch, '- insert:\n    - id: mcp-web\n      name: "@deepseek-ai/dsh-mcp-client"\n      config:\n        serverName: web\n        transport: streamable-http\n        url: https://example.com/mcp\n        headers:\n          Authorization: Bearer old\n');
+
+  service.customHarnesses = [{ id: 'work-codex', label: '工作 Codex', kind: 'codex', command: 'codex', configDir: customCodex }];
+
+  await service.action({
+    type: 'mcp.save',
+    mode: 'edit',
+    key: 'web',
+    harnesses: ['dsh'],
+    configs: {
+      dsh: { transport: 'streamable-http', url: 'https://example.com/v2', headers: { Authorization: 'Bearer new' }, timeout: 15000 },
+    },
+  });
+  const dshContent = await readFile(dshProfilePatch, 'utf8');
+  assert.match(dshContent, /id: mcp-web/);
+  assert.match(dshContent, /url: https:\/\/example\.com\/v2/);
+  assert.match(dshContent, /Authorization: Bearer new/);
+  assert.match(dshContent, /timeout: 15000/);
+
+  await service.action({
+    type: 'mcp.save',
+    mode: 'edit',
+    key: 'demo',
+    harnesses: ['claude-code'],
+    configs: {
+      'claude-code': { type: 'stdio', command: 'npx', args: ['-y', 'demo'] },
+    },
+  });
+  const claudeServers = await readJsonMcpServers(join(homeDir, '.claude.json'));
+  assert.equal('alwaysLoad' in claudeServers.demo, false, '直传 configs 时可删除原有的未建模 extra 字段');
+
+  await service.action({
+    type: 'mcp.save',
+    mode: 'add',
+    key: 'custom-http',
+    harnesses: ['work-codex'],
+    configs: {
+      'work-codex': { url: 'http://127.0.0.1:9000/mcp', http_headers: { 'X-Env': 'prod' }, startup_timeout_sec: 25 },
+    },
+  });
+  const workCodexServers = await readCodexMcpServers(join(customCodex, 'config.toml'));
+  assert.deepEqual(workCodexServers['custom-http'], {
+    url: 'http://127.0.0.1:9000/mcp',
+    http_headers: { 'X-Env': 'prod' },
+    startup_timeout_sec: 25,
+  });
+
+  await assert.rejects(
+    service.action({
+      type: 'mcp.save',
+      mode: 'edit',
+      key: 'web',
+      harnesses: ['dsh'],
+      configs: { dsh: { transport: 'stdio', command: 'npx', env: { BAD: "!!js require('fs')" } } },
+    }),
+    /!!js/,
+  );
+  await assert.rejects(
+    service.action({
+      type: 'mcp.save',
+      mode: 'edit',
+      key: 'web',
+      harnesses: ['dsh'],
+      configs: 'bad-payload',
+    }),
+    /configs/,
+  );
+});

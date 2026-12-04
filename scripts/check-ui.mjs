@@ -281,7 +281,7 @@ try {
   await check('Codex', false);
   await check('Claude Code', false);
   await check('DSH 原生', false);
-  assert.match(await page.locator('.ap-form-side').innerText(), /"url": "https:\/\/example.com\/mcp"/);
+  assert.match(await page.locator('.ap-form-side .ap-code').inputValue(), /"url": "https:\/\/example.com\/mcp"/);
   await page.screenshot({ path: 'artifacts/packages-mcp-form.png', fullPage: true });
   await addBtn().click();
   await row('local-api').waitFor();
@@ -292,7 +292,7 @@ try {
   assert.equal(await page.locator('.ap-editor').getByText('写入到').count(), 0);
   assert.equal(await page.locator('.ap-editor').getByRole('button', { name: '按端不同' }).count(), 0);
   await page.locator('.ap-editor').getByRole('radio', { name: 'Claude Code' }).check();
-  assert.match(await page.locator('.ap-form-side').innerText(), /"alwaysLoad": true/);
+  assert.match(await page.locator('.ap-form-side .ap-code').inputValue(), /"alwaysLoad": true/);
   await page.locator('#ap-mcp-args').fill('@playwright/mcp@latest --headless');
   await page.screenshot({ path: 'artifacts/packages-mcp-edit.png', fullPage: true });
   await page.locator('.ap-editor').getByRole('button', { name: '保存到 Claude Code' }).click();
@@ -304,7 +304,7 @@ try {
   assert.deepEqual((await readCodexMcpServers(join(codexDir, 'config.toml'))).playwright.args, ['@playwright/mcp@latest'], '编辑一端不改其他端');
   // 编辑带内联表 http_headers 的 Codex HTTP MCP：「将写入」正确显示表结构，保存后不写坏
   await page.getByRole('button', { name: '编辑 api-to-mcp' }).click();
-  const codexHttpPreview = await page.locator('.ap-form-side .ap-code').innerText();
+  const codexHttpPreview = await page.locator('.ap-form-side .ap-code').inputValue();
   assert.match(codexHttpPreview, /\[mcp_servers\.api-to-mcp\.http_headers\]/);
   assert.match(codexHttpPreview, /Authorization = "Bearer demo-token"/);
   assert.match(codexHttpPreview, /X-Team = "codex"/);
@@ -393,9 +393,10 @@ try {
   await check('Claude Code', false);
   await check('Antigravity', false);
   const side = await page.locator('.ap-form-side').innerText();
+  const dshCode = await page.locator('.ap-form-side .ap-code').inputValue();
   assert.match(side, new RegExp(`DSH 原生 · ${dshPatch.replaceAll('/', '\\/')}`), '新增预览写明 profile 补丁');
-  assert.match(side, /config:\n {2}serverName: "brave"\n {2}transport: "stdio"/);
-  assert.match(side, /BRAVE_KEY: !!js process\.env\.BRAVE_KEY \?\? ''/);
+  assert.match(dshCode, /config:\n {2}serverName: "brave"\n {2}transport: "stdio"/);
+  assert.match(dshCode, /BRAVE_KEY: !!js process\.env\.BRAVE_KEY \?\? ''/);
   await page.screenshot({ path: 'artifacts/packages-mcp-dsh-form.png', fullPage: true });
   await addBtn().click();
   await notice(/已把「brave」写入 DSH 原生$/);
@@ -413,12 +414,40 @@ try {
   dshText = await readFile(dshPatch, 'utf8');
   assert.match(dshText, /serverName: codegraph\n {8}transport: stdio\n {8}command: codegraph\n {8}args:\n {10}- serve\n {10}- --mcp\n {10}- --verbose\n/);
   assert.match(dshText, /- id: mcp-brave/, '编辑不动其他条目');
-  // 编辑 HTTP 条目：表单不显示 headers，但保存后原样保留
+  // 编辑 HTTP 条目：支持在「将写入」中校验、还原并直接编辑 headers 与 timeout 等额外字段
   await page.getByRole('button', { name: '编辑 web' }).click();
+  const dshEditor = page.locator('#ap-mcp-code-dsh');
+  const dshSaveBtn = page.locator('.ap-editor').getByRole('button', { name: '保存到 DSH 原生' });
+  await dshEditor.fill('config:\n  serverName: "other"\n  transport: "streamable-http"\n  url: "http://localhost:3000/mcp"');
+  await page.locator('.ap-form-side .ap-code-editor.is-bad').waitFor();
+  await page.locator('.ap-form-side [role="alert"]').getByText(/serverName/).waitFor();
+  assert.equal(await dshSaveBtn.isDisabled(), true, '配置校验失败时应禁用保存');
+  await page.getByRole('button', { name: '还原 DSH 原生 配置' }).click();
+  assert.equal(await page.locator('.ap-form-side [role="alert"]').count(), 0);
   await page.locator('#ap-mcp-url').fill('http://localhost:4000/mcp');
-  await page.locator('.ap-editor').getByRole('button', { name: '保存到 DSH 原生' }).click();
+  await dshSaveBtn.click();
   await notice(/已把「web」写入 DSH 原生$/);
   assert.match(await readFile(dshPatch, 'utf8'), /url: http:\/\/localhost:4000\/mcp\n {8}headers:\n {10}Authorization: Bearer abc\n/, '编辑不丢 headers');
+
+  await page.getByRole('button', { name: '编辑 web' }).click();
+  await dshEditor.fill([
+    'config:',
+    '  serverName: "web"',
+    '  transport: "streamable-http"',
+    '  url: "http://localhost:4000/mcp"',
+    '  headers:',
+    '    Authorization: "Bearer updated"',
+    '  timeout: 15000',
+  ].join('\n'));
+  // 右侧编辑会反向同步 headers 与额外字段到表单；接着在左侧改 url，确认不会丢掉右侧修改
+  await page.locator('#ap-mcp-url').fill('http://localhost:4100/mcp');
+  assert.match(await dshEditor.inputValue(), /Authorization: "Bearer updated"/);
+  assert.match(await dshEditor.inputValue(), /timeout: 15000/);
+  await page.screenshot({ path: 'artifacts/packages-mcp-dsh-code-edit.png', fullPage: true });
+  await dshSaveBtn.click();
+  await notice(/已把「web」写入 DSH 原生$/);
+  const updatedDshText = await readFile(dshPatch, 'utf8');
+  assert.match(updatedDshText, /url: http:\/\/localhost:4100\/mcp\n {8}headers:\n {10}Authorization: Bearer updated\n {8}timeout: 15000/);
   // 移除需确认，提示会删两层里的同名条目
   await page.getByRole('button', { name: '从 DSH 原生 移除 brave' }).click();
   await row('brave').locator('.ap-confirm p').getByText(/全局与 profile 两层里的同名条目都会删除/).waitFor();
@@ -575,6 +604,7 @@ try {
   assert.ok(btnBox.height <= 28, `表头「新建片段」按钮应缩小（<= 28px）：${btnBox.height}`);
   assert.ok(Math.abs(titleBox.y + titleBox.height / 2 - (btnBox.y + btnBox.height / 2)) < 6, '「新建片段」应与「规则片段」标题垂直居中对齐');
   assert.ok(btnBox.x + btnBox.width <= groupBox.x + groupBox.width + 1, '「新建片段」不应超出表头容器');
+  assert.equal(await page.locator('.ap-rules-main .ap-matrix-group', { hasText: '各端文件' }).count(), 0, '不再渲染冗余的「各端文件」分组标题行');
   // 纳管读取失败：错误留在该行，什么都没改；刷新后该行消失
   await rm(join(claudeDir, 'CLAUDE.md'));
   const claudeFileRow = page.locator('.ap-unmanaged-row', { hasText: 'Claude Code · CLAUDE.md' });
@@ -619,7 +649,7 @@ try {
   // 部分失败的警示提示不自动消失
   await page.waitForTimeout(3500);
   assert.equal(await page.locator('.ap-banner-notice.is-warn').count(), 1, '警示提示应保留到手动关闭');
-  await page.getByRole('button', { name: '重试写入 DSH', exact: true }).click();
+  await page.locator('.ap-file-row').getByRole('button', { name: '重试写入 DSH', exact: true }).click();
   await notice(/规则同步完成/);
   assert.equal((await lstat(join(dshHome, 'AGENTS.md'))).isSymbolicLink(), false);
   assert.equal(await readFile(join(dshHome, 'AGENTS.md'), 'utf8'), '## DSH 原生私有规则\n- 简短汇报执行进展\n');
@@ -770,6 +800,9 @@ try {
       assert.ok(cells.every((c, i) => Math.abs(c.x - headers[i]) < 1), '表头与状态一端一列严格对齐');
     };
     await checkColumns();
+    if (width === 1360) {
+      assert.equal(await page.locator('.ap-scroll-bar').count(), 0, '宽屏能放得下 6 端时不显示横向滚动条和提示栏');
+    }
     if (width < 760) {
       assert.equal(await scroller.evaluate(el => el.scrollWidth > el.clientWidth), true, '空间不足时矩阵可横向滚动');
       await scroller.evaluate(el => { el.scrollLeft = el.scrollWidth; });
@@ -777,6 +810,32 @@ try {
       const last = row('custom-only').locator('.ap-cell').last();
       assert.equal(await last.evaluate(el => { const r = el.getBoundingClientRect(); const s = el.closest('.ap-matrix-scroll').getBoundingClientRect(); return r.left >= s.left && r.right <= s.right; }), true, '滚动后可完整查看最后一个端');
       await scroller.evaluate(el => { el.scrollLeft = 0; });
+      if (width === 585) {
+        const scrollBar = page.locator('.ap-scroll-bar');
+        const leftBtn = scrollBar.getByRole('button', { name: '向左滚动端列' });
+        const rightBtn = scrollBar.getByRole('button', { name: '向右滚动端列' });
+        await scrollBar.waitFor();
+        assert.equal(await leftBtn.isDisabled(), true, '初始在最左端时左移按钮禁用');
+        assert.equal(await rightBtn.isDisabled(), false, '存在右侧溢出时右移按钮可用');
+        const headBox = await page.locator('.ap-col-head').boundingBox();
+        await page.mouse.move(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
+        await page.mouse.wheel(0, 30);
+        await page.waitForFunction(() => document.querySelector('.ap-matrix-scroll')?.scrollLeft > 0);
+        await scroller.evaluate(el => { el.scrollLeft = 0; });
+        await page.waitForFunction(() => document.querySelector('.ap-matrix-scroll')?.scrollLeft === 0);
+        await rightBtn.click();
+        await page.waitForFunction(() => document.querySelector('.ap-matrix-scroll')?.scrollLeft > 0);
+        assert.equal(await leftBtn.isDisabled(), false, '右移后左移按钮启用');
+        const bottomGap = await scroller.evaluate(el => {
+          const rowRect = el.querySelector('.ap-matrix-row:last-child').getBoundingClientRect();
+          const boxRect = el.getBoundingClientRect();
+          return Math.round(boxRect.bottom - rowRect.bottom);
+        });
+        assert.ok(bottomGap >= 8, `底部为横向滚动条预留足够空间，避免遮挡最后一行：gap=${bottomGap}`);
+        await page.screenshot({ path: 'artifacts/packages-custom-scroll-controls.png', fullPage: true });
+        await leftBtn.click();
+        await page.waitForFunction(() => document.querySelector('.ap-matrix-scroll')?.scrollLeft === 0);
+      }
     }
     await page.screenshot({ path: `artifacts/packages-custom-${width}.png`, fullPage: true });
   }
@@ -841,6 +900,12 @@ try {
         await scrolling.evaluate(el => { el.scrollLeft = 0; });
       }
       const name = await card.locator('.ap-row-main').boundingBox();
+      if (total === 10 && tabName.source === 'Skills') {
+        await page.locator('.ap-scroll-bar').getByRole('button', { name: '向右滚动端列' }).click();
+        await page.waitForFunction(() => document.querySelector('.ap-matrix-scroll')?.scrollLeft > 0);
+        await page.mouse.move(0, 0);
+        await page.screenshot({ path: 'artifacts/packages-ten-skills-controls.png', fullPage: true });
+      }
       await scrolling.evaluate(el=>{el.scrollLeft=el.scrollWidth;});
       await verify();
       const scrolledName = await card.locator('.ap-row-main').boundingBox();

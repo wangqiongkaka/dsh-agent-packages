@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { HARNESS_IDS, HARNESS_META } from './client-harnesses.mjs';
 
@@ -48,17 +49,94 @@ export function Glyph({ status }) {
   );
 }
 
-// 多端共享一个滚动面，表头与所有行保持同一列宽与滚动位置。
-export function Matrix({ harnesses, className, children }) {
-  if (harnesses.length <= 4) return <div className={className}>{children}</div>;
+// 多端共享一个滚动面，表头与所有行保持同一列宽与滚动位置；仅在溢出时显示吸顶横移控件并支持表头/Shift 滚轮。
+function ScrollableMatrix({ harnesses, className, children }) {
+  const scrollerRef = useRef(null);
+  const [nav, setNav] = useState({ overflow: false, left: false, right: false });
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const sync = () => {
+      const max = el.scrollWidth - el.clientWidth;
+      const overflow = max > 2;
+      const left = overflow && el.scrollLeft > 2;
+      const right = overflow && el.scrollLeft < max - 2;
+      setNav(prev => (prev.overflow === overflow && prev.left === left && prev.right === right ? prev : { overflow, left, right }));
+    };
+    sync();
+    el.addEventListener('scroll', sync, { passive: true });
+    window.addEventListener('resize', sync);
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(sync) : null;
+    ro?.observe(el);
+    if (el.firstElementChild) ro?.observe(el.firstElementChild);
+
+    // 纯鼠标交互：指针悬停首行表头或按住 Shift 时，把纵向滚轮转为横向滚动；表头到边后放行正常上下滚动
+    const onWheel = e => {
+      const max = el.scrollWidth - el.clientWidth;
+      if (max <= 2 || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      const onHead = e.target instanceof Element && Boolean(e.target.closest('.ap-matrix-group:first-child'));
+      if (!e.shiftKey && !onHead) return;
+      const factor = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1;
+      const next = Math.max(0, Math.min(max, el.scrollLeft + e.deltaY * factor));
+      if (!e.shiftKey && next === el.scrollLeft) return;
+      e.preventDefault();
+      el.scrollLeft = next;
+      sync();
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      el.removeEventListener('scroll', sync);
+      window.removeEventListener('resize', sync);
+      el.removeEventListener('wheel', onWheel);
+      ro?.disconnect();
+    };
+  }, [harnesses.length]);
+
+  const stepScroll = dir => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const step = Math.max(120, Math.round(el.clientWidth * 0.45));
+    const behavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+    el.scrollBy({ left: dir * step, behavior });
+  };
+
+  const scrollClass = [
+    'ap-matrix-scroll',
+    nav.overflow && 'is-overflowing',
+    nav.left && 'can-left',
+    nav.right && 'can-right',
+  ].filter(Boolean).join(' ');
+
   return (
     <div className="ap-matrix-frame">
-      <p className="ap-scroll-hint">{harnesses.length} 端对比 · 左右滚动查看全部端</p>
-      <div className="ap-matrix-scroll" role="region" aria-label="各端对比，可横向滚动" tabIndex={0}>
+      {nav.overflow && (
+        <div className="ap-scroll-bar">
+          <span className="ap-scroll-hint">{harnesses.length} 端对比 · 悬停表头或按住 Shift 滚轮横移</span>
+          <div className="ap-scroll-nav" role="group" aria-label="横向滚动端列">
+            <button type="button" className="ap-scroll-btn" aria-label="向左滚动端列" disabled={!nav.left} onClick={() => stepScroll(-1)}>
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path d="M10 4L6 8l4 4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            <button type="button" className="ap-scroll-btn" aria-label="向右滚动端列" disabled={!nav.right} onClick={() => stepScroll(1)}>
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      )}
+      <div ref={scrollerRef} className={scrollClass} role="region" aria-label="各端对比，可横向滚动" tabIndex={0}>
         <div className={`${className} ap-matrix-many`} style={{ '--ap-harness-count': harnesses.length }}>{children}</div>
       </div>
     </div>
   );
+}
+
+export function Matrix({ harnesses, className, children }) {
+  if (harnesses.length <= 4) return <div className={className}>{children}</div>;
+  return <ScrollableMatrix harnesses={harnesses} className={className}>{children}</ScrollableMatrix>;
 }
 
 // 分组标题行与数据行共用三列网格；第一个分组带端名表头，与标题同一行对齐（宽面板显示全称，窄面板显示简称）
