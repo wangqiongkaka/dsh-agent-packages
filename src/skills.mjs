@@ -1,6 +1,6 @@
 import { cp, lstat, mkdir, readdir, readlink, realpath, rename, rm, symlink, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { harnessPath, harnessIds, harnessMeta } from './shared.mjs';
+import { harnessPath, harnessIds, harnessMeta, skillOriginLabel } from './shared.mjs';
 
 async function scanSkillsDir(dir) {
   let entries;
@@ -38,8 +38,8 @@ export async function listSkills(harnessPaths, pluginDirs = {}) {
     try { items = await scanSkillsDir(harnessPath(harnessPaths, harnessId).skillsDir); } catch (error) {
       errors[harnessId] = error.message;
     }
-    for (const { dir, plugin } of pluginDirs[harnessId] ?? []) {
-      try { items.push(...(await scanSkillsDir(dir)).map(item => ({ ...item, plugin }))); } catch { /* 插件目录读不了就跳过 */ }
+    for (const { dir, plugin, shared = false } of pluginDirs[harnessId] ?? []) {
+      try { items.push(...(await scanSkillsDir(dir)).map(item => ({ ...item, plugin, shared }))); } catch { /* 插件目录读不了就跳过 */ }
     }
     for (const item of items) {
       if (!rows.has(item.name)) rows.set(item.name, { name: item.name, harnesses: {} });
@@ -81,8 +81,8 @@ export async function syncSkill({ harnessPaths, pluginDirs, name, harnesses }) {
     const entry = row.harnesses[harness];
     const dest = join(harnessPath(harnessPaths, harness).skillsDir, name);
     try {
-      if (entry && !entry.broken) throw new Error(`${label} 已有「${name}」${entry.plugin ? `（插件 ${entry.plugin}）` : ''}，不覆盖`);
-      if (entry?.plugin) throw new Error(`${label} 的「${name}」来自插件 ${entry.plugin}，请在该端处理插件`);
+      if (entry && !entry.broken) throw new Error(`${label} 已有「${name}」${entry.plugin ? `（${skillOriginLabel(entry)}）` : ''}，不覆盖`);
+      if (entry?.plugin) throw new Error(`${label} 的「${name}」来自${skillOriginLabel(entry)}，请在该处管理`);
       if (entry?.broken) await rm(dest, { force: true });
       await mkdir(harnessPath(harnessPaths, harness).skillsDir, { recursive: true });
       await symlink(row.source, dest, 'dir');
@@ -129,7 +129,7 @@ export async function removeSkill({ harnessPaths, pluginDirs = {}, name, harness
   const row = (await listSkills(harnessPaths, pluginDirs)).rows.find(item => item.name === name);
   const entry = row?.harnesses[harness];
   if (!entry) return { detail: `${label} 没有「${name}」，无需操作` };
-  if (entry.plugin) throw new Error(`${label} 的「${name}」来自插件 ${entry.plugin}，请在该端处理插件`);
+  if (entry.plugin) throw new Error(`${label} 的「${name}」来自${skillOriginLabel(entry)}，请在该处管理`);
 
   const dest = join(harnessPath(harnessPaths, harness).skillsDir, name);
   let stat;

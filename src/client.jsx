@@ -332,7 +332,7 @@ export function PackagesPage() {
                 <HarnessPicker items={harnessStrip(state, tab)} picked={picked} onChange={setPicked} />
                 <Button variant="outline" disabled={busy} title="重新读取各端本机配置" onClick={() => void refresh()}>刷新</Button>
                 {tab === 'mcp' && <Button variant="primary" disabled={busy || Boolean(mcpForm)} onClick={() => setMcpForm(newMcpForm(state, picked))}>添加 MCP</Button>}
-                {tab === 'hooks' && <Button variant="primary" disabled={busy || Boolean(hookForm)} onClick={() => setHookForm(newHookForm(picked))}>添加 Hook</Button>}
+                {tab === 'hooks' && <Button variant="primary" disabled={busy || Boolean(hookForm)} onClick={() => setHookForm(newHookForm(picked, state.harnesses))}>添加 Hook</Button>}
               </div>
             </div>
           )}

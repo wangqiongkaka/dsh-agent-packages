@@ -4,7 +4,7 @@
 
 ## 核心能力
 
-- **本机配置即真相**：不维护清单与锁文件。页面每次读取 4 端（Codex、Claude Code、Antigravity、DSH 原生）的真实目录与配置文件，按名称合并列出 Skills、MCP 与插件；手工安装的条目刷新后即出现，可直接同步到其他端。只有规则片段由本插件存储（`<DSH_HOME>/dsh-agent-packages/instructions/snippets.json`）。
+- **本机配置即真相**：不维护清单与锁文件。页面每次读取 5 个内置端（Codex、Claude Code、Antigravity、DSH 原生、Pi）及自定义端的真实目录与配置文件，按名称合并列出 Skills、MCP 与插件；手工安装的条目刷新后即出现，可直接同步到其他端。只有规则片段由本插件存储（`<DSH_HOME>/dsh-agent-packages/instructions/snippets.json`）。
 - **条目 × 端矩阵**：Skills / MCP / 插件 / 规则 4 个视图，每行一个条目、右侧 4 列对齐各端，格子是开关：点亮立即同步，熄灭先行内确认；只有该端操作成功、且重新读取记录确认生效后才翻转。
 - **Skills**：行末「同步到其他端」勾选还没有该 Skill 的端，在其 Skills 目录建软链指向已有内容（优先实体目录）；只加不删，已有的端不覆盖，失效软链会被替换；插件带来的 Skill 不能作同步源。删除由用户在各端手工处理。
 - **MCP**：读取 Codex `config.toml`、Claude Code `.claude.json`、Antigravity `mcp_config.json`、DSH 原生的两层 `cordis.patch.yml`（`@deepseek-ai/dsh-mcp-client` 条目；新增写入当前 profile 的补丁，编辑改条目所在文件，移除清掉两层的同名条目）；开启某端 = 把已有配置翻译成该端格式写入（环境变量引用 `${KEY}` 与 Codex `env_vars` 互转）；支持手工添加与编辑，写回时保留各端原有的未建模字段（如 `alwaysLoad`）。全部写入局部合并、原子替换。

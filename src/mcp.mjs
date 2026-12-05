@@ -9,7 +9,7 @@ import {
 import { readFile } from 'node:fs/promises';
 import { isMap, isSeq, parseDocument, visit } from 'yaml';
 import { writeFileAtomic } from './store.mjs';
-import { DSH_MCP_KEY_RE, harnessPath, harnessIds, harnessMeta, harnessKind, isPlainObject } from './shared.mjs';
+import { DSH_MCP_KEY_RE, PI_MCP_KEY_RE, harnessPath, harnessIds, harnessMeta, harnessKind, isPlainObject } from './shared.mjs';
 import { DSH_JS_TAG as JS_TAG, renderMcpForHarness as render, specFromRaw, validateDirectMcpConfig } from './mcp-render.mjs';
 
 export { specFromRaw } from './mcp-render.mjs';
@@ -216,6 +216,7 @@ export async function saveMcp({ harnessPaths, key, spec, specs = {}, configs, ha
   const targets = (harnesses ?? []).filter(h => harnessPath(harnessPaths, h)?.mcpFile);
   if (!targets.length) throw new Error('至少选择一个可写入 MCP 的端');
   if (targets.includes('dsh') && !DSH_MCP_KEY_RE.test(key)) throw new Error('DSH 原生的 MCP key 只能包含字母、数字、下划线和短横线，最长 32 位');
+  if (targets.includes('pi') && !PI_MCP_KEY_RE.test(key)) throw new Error('Pi 的 MCP key 只能包含字母、数字、下划线和短横线');
   const { rows } = await listMcp(harnessPaths);
   const row = rows.find(item => item.key === key);
   if (mode === 'edit') {

@@ -1,7 +1,7 @@
 import { harnessKind } from './client-harnesses.mjs';
 import { useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
-import { DSH_MCP_KEY_RE } from './shared.mjs';
+import { DSH_MCP_KEY_RE, PI_MCP_KEY_RE } from './shared.mjs';
 import { formatMcpPreview, parseMcpPreviewText, renderMcpForHarness } from './mcp-render.mjs';
 import { HARNESS_IDS, IconButton, Matrix, MatrixGroup, RowToggle, ToggleCells, harnessLabel } from './client-ui.jsx';
 
@@ -72,6 +72,7 @@ function McpForm({ ctx, initial, editing, onClose }) {
   const taken = editing ? [] : draft.harnesses.filter(h => existing?.harnesses[h]);
   // DSH 的 serverName 规则更严，勾选了 DSH 时按它校验
   const dshKeyBad = !editing && Boolean(draft.key.trim()) && !DSH_MCP_KEY_RE.test(draft.key.trim());
+  const piKeyBad = !editing && Boolean(draft.key.trim()) && !PI_MCP_KEY_RE.test(draft.key.trim());
   const present = editing ? state.harnesses.filter(h => h.supportsMcp && draft.row.harnesses[h.id]).map(h => h.id) : [];
   const switchTarget = h => {
     setRawTexts({});
@@ -166,6 +167,7 @@ function McpForm({ ctx, initial, editing, onClose }) {
     && draft.harnesses.length
     && !taken.length
     && !(dshKeyBad && draft.harnesses.includes('dsh'))
+    && !(piKeyBad && draft.harnesses.includes('pi'))
     && !hasParseError
     && (draft.transport === 'http' ? draft.url.trim() : draft.command.trim()),
   );
@@ -286,7 +288,7 @@ function McpForm({ ctx, initial, editing, onClose }) {
                     />
                     <span>
                       <b>{h.label}</b>
-                      <small>{!h.supportsMcp ? '没有可写入的 MCP 配置文件' : existing?.harnesses[h.id] ? '已有该 key，请用编辑修改' : h.id === 'dsh' && dshKeyBad ? 'key 只能含字母、数字、_ 和 -，最长 32 位' : '将新增'}</small>
+                      <small>{!h.supportsMcp ? '没有可写入的 MCP 配置文件' : existing?.harnesses[h.id] ? '已有该 key，请用编辑修改' : h.id === 'dsh' && dshKeyBad ? 'key 只能含字母、数字、_ 和 -，最长 32 位' : h.id === 'pi' && piKeyBad ? 'key 只能含字母、数字、_ 和 -' : '将新增'}</small>
                     </span>
                   </label>
                 );
@@ -340,6 +342,7 @@ function McpForm({ ctx, initial, editing, onClose }) {
             )) : null}
           </details>
           {dshKeyBad && draft.harnesses.includes('dsh') && <p className="ap-field-error" role="alert">DSH 原生的 key 只能包含字母、数字、下划线和短横线，最长 32 位；请改 key，或取消勾选 DSH 原生。</p>}
+          {piKeyBad && draft.harnesses.includes('pi') && <p className="ap-field-error" role="alert">Pi 的 key 只能包含字母、数字、下划线和短横线；请改 key，或取消勾选 Pi。</p>}
           {taken.length > 0 && <p className="ap-field-error" role="alert">「{draft.key.trim()}」在 {taken.map(harnessLabel).join('、')} 已存在，请取消勾选，或在列表里用「编辑」修改。</p>}
           {!previews.length && <p className="ap-field-error" role="alert">至少选择一个端</p>}
         </aside>

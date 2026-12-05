@@ -30,6 +30,7 @@ function serializeSkills({ rows, errors }) {
         real: item.real,
         broken: item.broken,
         plugin: item.plugin ?? '',
+        shared: Boolean(item.shared),
       }])),
     })),
   };
@@ -128,7 +129,8 @@ export class PackageManagerService {
         mcpWriteFile: harnessPath(paths, id).mcpFile ?? null,
         instructionsFile: harnessPath(paths, id).instructionsFile,
         supportsMcp: mcpHarnesses(paths).includes(id),
-        supportsPlugins: (harnessMeta(paths, id).kind ?? id) !== 'dsh',
+        // Pi 的 packages / extensions 不是插件市场机制，不纳入插件页
+        supportsPlugins: !['dsh', 'pi'].includes(harnessMeta(paths, id).kind ?? id),
         hooksFile: hookFiles[id],
         // 各端插件 CLI 的命令名，提示用户手工安装时用哪个命令；Antigravity 固定为 agy
         command: harnessPath(paths, id).command ?? (id === 'antigravity' ? 'agy' : ''),

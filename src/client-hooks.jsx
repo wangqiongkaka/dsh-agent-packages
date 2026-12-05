@@ -41,7 +41,7 @@ function HookForm({ ctx, initial, onClose }) {
           <div className="ap-field">
             <span className="ap-field-label" id={id('harness')}>写入到</span>
             <div className="ap-seg" role="radiogroup" aria-labelledby={id('harness')}>
-              {HARNESS_IDS.map(h => (
+              {HARNESS_IDS.filter(h => state.harnesses.find(x => x.id === h)?.hooksFile).map(h => (
                 <label key={h} className={`ap-seg-item ${draft.harness === h ? 'is-on' : ''}`.trim()}>
                   <input type="radio" name={id('harness')} value={h} checked={draft.harness === h} onChange={() => set({ harness: h })} />
                   {harnessLabel(h)}
@@ -88,8 +88,10 @@ function HookForm({ ctx, initial, onClose }) {
   );
 }
 
-export function newHookForm(picked) {
-  const harness = picked.find(h => HARNESS_IDS.includes(h)) ?? 'claude-code';
+// 只能写入有 hooks 文件的端（Pi 的 hooks 由 TS 扩展实现，没有配置文件）
+export function newHookForm(picked, harnesses = []) {
+  const writable = harnesses.filter(h => h.hooksFile).map(h => h.id);
+  const harness = picked.find(h => writable.includes(h)) ?? (writable.includes('claude-code') ? 'claude-code' : writable[0]);
   return { harness, group: 'user', event: '', matcher: '', command: '', timeout: '' };
 }
 
@@ -164,6 +166,7 @@ export function HooksView({ ctx, form, setForm }) {
               <MatrixGroup title={harnessLabel(harnessId)} count={hooks.length} open={open} onToggle={needle ? undefined : () => toggleExpanded(groupKey)}>
                 {/* DSH 的桥接插件只在启动时读一次 hooks.json */}
                 {harnessId === 'dsh' && <span className="ap-group-note">改后重启 DSH 生效</span>}
+                {!state.harnesses.find(h => h.id === harnessId)?.hooksFile && <span className="ap-group-note">没有 hooks 机制</span>}
               </MatrixGroup>
               {open && (hooks.length ? hooks.map(hook => renderHook(harnessId, hook))
                 : <p className="ap-matrix-empty">{needle ? '没有符合条件的 hook。' : '没有 hook。'}</p>)}

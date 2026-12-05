@@ -99,7 +99,8 @@ export function renderMcpConfigForHarness(harnessId, mcpSpec, vars = {}) {
         },
       };
     }
-    if (harnessId === 'antigravity') {
+    // Pi 由 command 推断 stdio，type 可省略
+    if (harnessId === 'antigravity' || harnessId === 'pi') {
       return {
         warnings,
         config: {
@@ -147,9 +148,9 @@ export function renderMcpConfigForHarness(harnessId, mcpSpec, vars = {}) {
       },
     };
   }
-  if (harnessId === 'antigravity') {
+  if (harnessId === 'antigravity' || harnessId === 'pi') {
     if (/\/sse\/?(\?|$)/i.test(url)) {
-      warnings.push('Antigravity 仅支持 Streamable HTTP（非旧版 SSE），如连接失败请改用 /mcp 地址或 mcp-remote 桥接');
+      warnings.push(`${harnessId === 'pi' ? 'Pi' : 'Antigravity'} 仅支持 Streamable HTTP（非旧版 SSE），如连接失败请改用 /mcp 地址或 mcp-remote 桥接`);
     }
     return {
       warnings,
@@ -611,6 +612,9 @@ export function validateDirectMcpConfig(kind, key, rawConfig) {
   if (kind === 'claude-code' && 'type' in clean && !['stdio', 'http', 'sse'].includes(clean.type)) {
     throw new Error('Claude Code 配置的 type 必须为 stdio、http 或 sse');
   }
+  if (kind === 'pi' && 'type' in clean && !['stdio', 'http', 'streamable-http'].includes(clean.type)) {
+    throw new Error('Pi 配置的 type 必须为 stdio、http 或 streamable-http（不支持 sse）');
+  }
 
   const hasCommand = 'command' in clean;
   const hasUrl = 'url' in clean;
@@ -629,6 +633,9 @@ export function validateDirectMcpConfig(kind, key, rawConfig) {
   if (kind === 'claude-code' && 'type' in clean) {
     if (clean.type === 'stdio' && !hasCommand) throw new Error('Claude Code stdio 模式必须指定 command');
     if (clean.type !== 'stdio' && !hasUrl) throw new Error(`Claude Code ${clean.type} 模式必须指定 url`);
+  }
+  if (kind === 'pi' && 'type' in clean && (clean.type === 'stdio') !== hasCommand) {
+    throw new Error(clean.type === 'stdio' ? 'Pi stdio 模式必须指定 command' : `Pi ${clean.type} 模式必须指定 url`);
   }
   if ('args' in clean && (!Array.isArray(clean.args) || clean.args.some(arg => typeof arg !== 'string'))) {
     throw new Error('args 必须是字符串数组');

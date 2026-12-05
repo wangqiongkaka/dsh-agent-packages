@@ -203,8 +203,10 @@ export class InstructionsStore {
       if (error?.code !== 'ENOENT') throw error;
       const { shared, privateByHarness } = await this.readAll();
       const snippets = [];
-      if (shared.trim()) snippets.push({ id: 'shared', title: '公共内容', content: shared, harnesses: [...HARNESS_IDS] });
-      for (const harnessId of HARNESS_IDS) {
+      // 旧格式只覆盖最初四端，后来加入的 Pi 不自动接收旧内容
+      const legacyIds = HARNESS_IDS.filter(id => id !== 'pi');
+      if (shared.trim()) snippets.push({ id: 'shared', title: '公共内容', content: shared, harnesses: legacyIds });
+      for (const harnessId of legacyIds) {
         if (privateByHarness[harnessId].trim()) {
           snippets.push({
             id: `private-${harnessId}`,

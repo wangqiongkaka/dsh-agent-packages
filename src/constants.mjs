@@ -42,6 +42,19 @@ export function resolveCodexPaths(home, explicitConfigDir = '') {
   };
 }
 
+// 与 Pi 原生 PI_CODING_AGENT_DIR 规则一致：未指定时用 ~/.pi/agent；MCP 为该目录下的 mcp.json（mcpServers 格式）
+export function resolvePiPaths(home, explicitConfigDir = '') {
+  const resolvedHome = resolve(home);
+  const configDir = resolveConfigPath(explicitConfigDir, resolvedHome) || join(resolvedHome, '.pi', 'agent');
+  return {
+    configDir,
+    skillsDir: join(configDir, 'skills'),
+    mcpFile: join(configDir, 'mcp.json'),
+    mcpFormat: 'json-pi',
+    instructionsFile: join(configDir, 'AGENTS.md'),
+  };
+}
+
 // DSH 的配置按 profile 组合（profiles/<名字>/cordis.yml + 同目录 cordis.patch.yml），<DSH_HOME>/cordis.patch.yml 作为全局补丁也会加载
 // （改动后 DSH 立即热重载）。DSH 后台进程的工作目录就是当前 profile 根目录；不在 DSH 里运行时按桌面端
 export function dshProfileDir(dshHome, explicit = '') {
@@ -81,5 +94,6 @@ export function resolveHarnessPaths(options = {}) {
       mcpFormat: 'yaml-dsh',
       instructionsFile: join(dshHome, 'AGENTS.md'),
     },
+    pi: resolvePiPaths(home, options.piConfigDir || process.env.PI_CODING_AGENT_DIR),
   };
 }

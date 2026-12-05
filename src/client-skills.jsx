@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { HARNESS_IDS, IconButton, Matrix, MatrixGroup, RowToggle, ToggleCells, harnessLabel } from './client-ui.jsx';
+import { skillOriginLabel } from './shared.mjs';
 
 // 还没有该 Skill 的端（失效软链也算没有，同步时只删这条死链再重建）
 const missingHarnesses = row => HARNESS_IDS.filter(h => !row.harnesses[h] || (row.harnesses[h].broken && !row.harnesses[h].plugin));
@@ -24,7 +25,7 @@ function SkillSync({ ctx, row, onClose }) {
               <input type="checkbox" checked={checked} disabled={!can || busy} onChange={() => setTargets(checked ? targets.filter(x => x !== h) : [...targets, h])} />
               <span>
                 <b>{harnessLabel(h)}</b>
-                <small>{!can ? (entry.plugin ? `已有（插件 ${entry.plugin}）` : '已有') : entry?.broken ? '替换失效软链' : '将建软链'}</small>
+                <small>{!can ? (entry.plugin ? `已有（${skillOriginLabel(entry)}）` : '已有') : entry?.broken ? '替换失效软链' : '将建软链'}</small>
               </span>
             </label>
           );
@@ -41,7 +42,7 @@ function SkillSync({ ctx, row, onClose }) {
 function entryLabel(entry) {
   if (!entry) return '没有';
   if (entry.broken) return `失效软链 · ${entry.path}`;
-  if (entry.plugin) return `插件 ${entry.plugin} · ${entry.path}`;
+  if (entry.plugin) return `${skillOriginLabel(entry)} · ${entry.path}`;
   return entry.isSymlink ? `软链 → ${entry.real}` : `实体目录 ${entry.path}`;
 }
 
@@ -109,7 +110,7 @@ export function SkillsView({ ctx }) {
                 status: entry.broken ? 'failed' : 'installed',
                 label: `${harnessLabel(h)}：${entryLabel(entry)}`,
                 hint: entry.broken ? '点击删除失效软链' : '点击移除',
-                disabledReason: entry.plugin ? `由插件 ${entry.plugin} 提供，请在该端管理插件` : '',
+                disabledReason: entry.plugin ? (entry.shared ? `来自${skillOriginLabel(entry)}，请直接在该目录管理` : `由插件 ${entry.plugin} 提供，请在该端管理插件`) : '',
                 busy: pendingKey === `skill:${row.name}:${h}`,
                 onToggle: () => remove(row, h),
               };

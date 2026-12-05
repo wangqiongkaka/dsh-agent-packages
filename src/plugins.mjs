@@ -88,9 +88,14 @@ export async function readPluginState(harnessPaths) {
 // 各端已启用插件自带的 Skills 目录：{ 端: [{ dir, plugin }] }，供 Skills 列表一并展示
 export async function pluginSkillDirs(harnessPaths) {
   const state = await readPluginState(harnessPaths);
-  return Object.fromEntries(Object.keys(state).map(h => [h, state[h].plugins
+  const dirs = Object.fromEntries(Object.keys(state).map(h => [h, state[h].plugins
     .filter(plugin => plugin.enabled && plugin.installPath)
     .map(plugin => ({ dir: join(plugin.installPath, 'skills'), plugin: plugin.name }))]));
+  // Pi 启动时还会加载 ~/.agents/skills（同名保留先发现的并告警），这里只读展示、不往 Pi 目录再建同名软链
+  if (harnessPaths.pi?.skillsDir && harnessPaths.agentsSkillsDir) {
+    dirs.pi = [{ dir: harnessPaths.agentsSkillsDir, plugin: '~/.agents/skills', shared: true }];
+  }
+  return dirs;
 }
 
 // 已装插件按「名称@市场」合并；Antigravity 没有市场名，并入第一个同名行

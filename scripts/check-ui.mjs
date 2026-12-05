@@ -182,12 +182,13 @@ try {
   const syncPanel = page.getByRole('group', { name: '把 notes 同步到其他端' });
   assert.match(await syncPanel.innerText(), /建软链指向 .*\/\.claude\/skills\/notes/);
   assert.equal(await syncPanel.getByRole('checkbox', { name: /Claude Code/ }).isDisabled(), true, '已有的端不能勾选');
-  for (const name of [/Codex/, /Antigravity/, /DSH 原生/]) assert.equal(await syncPanel.getByRole('checkbox', { name }).isChecked(), true, '默认勾选还没有的端');
+  for (const name of [/Codex/, /Antigravity/, /DSH 原生/, /^Pi/]) assert.equal(await syncPanel.getByRole('checkbox', { name }).isChecked(), true, '默认勾选还没有的端');
   await page.screenshot({ path: 'artifacts/packages-skills-sync.png', fullPage: true });
   await page.setViewportSize({ width: 585, height: 1000 });
   await page.screenshot({ path: 'artifacts/packages-skills-sync-narrow.png', fullPage: true });
   await page.setViewportSize({ width: 1360, height: 1000 });
   await syncPanel.getByRole('checkbox', { name: /DSH 原生/ }).uncheck();
+  await syncPanel.getByRole('checkbox', { name: /^Pi/ }).uncheck();
   await syncPanel.getByRole('button', { name: '同步到 2 端' }).click();
   await notice(/已把「notes」同步到 Codex、Antigravity/);
   assert.equal(await syncPanel.count(), 0, '成功后收起面板');
@@ -197,7 +198,10 @@ try {
   await page.screenshot({ path: 'artifacts/packages-skills.png', fullPage: true });
   // 关掉提示条，下面的吸顶检查按原来的列表位置滚动
   await page.getByRole('button', { name: '关闭提示' }).click();
-  // 表头吸顶：页面往下滚后，标题与端名列头停在视口顶部
+  // 表头吸顶：页面往下滚后，标题与端名列头停在视口顶部；超过 4 端进入横向滚动模式不吸顶，这里取消 Pi 按 4 端检查
+  await page.locator('.ap-paths-btn').click();
+  await page.getByLabel('对比 Pi', { exact: true }).uncheck();
+  await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1360, height: 360 });
   await page.evaluate(() => window.scrollTo(0, 240));
   const matrixTop = (await page.locator('.ap-matrix').first().boundingBox()).y;
@@ -206,6 +210,7 @@ try {
   await page.screenshot({ path: 'artifacts/packages-sticky.png' });
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.setViewportSize({ width: 1360, height: 1000 });
+  await pickAll();
 
   // Skills 移除：有跨端软链依赖时行内阻止提示；软链直接删除不动源目录；失效软链直接清理；单端行末移除实体目录进回收目录
   await sw(row('notes'), 'Claude Code').click();
@@ -266,6 +271,8 @@ try {
   await check('Claude Code', false);
   await check('Antigravity', false);
   await check('DSH 原生', false);
+  await check(/^Pi/, false);
+  await check(/^Pi/, false);
   await addBtn().click();
   await notice(/已把「playwright」写入 Codex$/);
   // 成功提示 3 秒后自动消失
@@ -281,6 +288,8 @@ try {
   await check('Codex', false);
   await check('Claude Code', false);
   await check('DSH 原生', false);
+  await check(/^Pi/, false);
+  await check(/^Pi/, false);
   assert.match(await page.locator('.ap-form-side .ap-code').inputValue(), /"url": "https:\/\/example.com\/mcp"/);
   await page.screenshot({ path: 'artifacts/packages-mcp-form.png', fullPage: true });
   await addBtn().click();
@@ -335,6 +344,7 @@ try {
   assert.equal(await codexBox.isChecked(), false);
   assert.equal(await codexBox.isDisabled(), true, '已有该 key 的端不能勾选');
   await check('Claude Code', false);
+  await check(/^Pi/, false);
   await page.screenshot({ path: 'artifacts/packages-mcp-add-elsewhere.png', fullPage: true });
   await addBtn().click();
   await notice(/已把「codegraph」写入 Antigravity$/);
@@ -350,6 +360,8 @@ try {
   await check('Codex', false);
   await check('Claude Code', false);
   await check('DSH 原生', false);
+  await check(/^Pi/, false);
+  await check(/^Pi/, false);
   await addBtn().click();
   await notice(/已把「hindsight」写入 Antigravity$/);
   assert.equal((await readCodexMcpServers(join(codexDir, 'config.toml'))).hindsight.env.HINDSIGHT_MCP_HARNESS, 'codex');
@@ -362,6 +374,8 @@ try {
   await page.locator('#ap-mcp-env-key-0').fill('MODE');
   await check('Claude Code', false);
   await check('DSH 原生', false);
+  await check(/^Pi/, false);
+  await check(/^Pi/, false);
   await page.locator('.ap-editor').getByRole('button', { name: '按端不同' }).click();
   const modeVal = h => page.getByRole('textbox', { name: `MODE 在 ${h} 的值` });
   await modeVal('Codex').fill('fast');
@@ -384,6 +398,7 @@ try {
   await page.locator('#ap-mcp-key').fill('a.b');
   await page.locator('#ap-mcp-command').fill('npx');
   await page.locator('.ap-editor [role="alert"]').getByText(/DSH 原生的 key 只能包含字母、数字、下划线和短横线/).waitFor();
+  await page.locator('.ap-editor [role="alert"]').getByText(/Pi 的 key 只能包含字母、数字、下划线和短横线/).waitFor();
   assert.match(await page.locator('.ap-editor .ap-check-item', { hasText: 'DSH 原生' }).innerText(), /key 只能含字母、数字、_ 和 -/);
   assert.equal(await addBtn().isDisabled(), true, 'key 不符合 DSH 规则且勾选了 DSH 时不能保存');
   await page.locator('#ap-mcp-key').fill('brave');
@@ -392,6 +407,7 @@ try {
   await check('Codex', false);
   await check('Claude Code', false);
   await check('Antigravity', false);
+  await check(/^Pi/, false);
   const side = await page.locator('.ap-form-side').innerText();
   const dshCode = await page.locator('.ap-form-side .ap-code').inputValue();
   assert.match(side, new RegExp(`DSH 原生 · ${dshPatch.replaceAll('/', '\\/')}`), '新增预览写明 profile 补丁');
@@ -686,11 +702,16 @@ try {
   assert.equal(pluginCellStyle.labelColor, pluginCellStyle.cellColor, '手机端插件已安装格端名应与 ✓ 同为绿色');
   await page.screenshot({ path: 'artifacts/packages-plugins-mobile.png', fullPage: true });
   await page.getByRole('tab', { name: /MCP/ }).click();
+  // 4 端布局：表头隐藏、格子显示端名（超过 4 端走横向滚动布局，保留表头）
+  await page.locator('.ap-paths-btn').click();
+  await page.getByLabel('对比 Pi', { exact: true }).uncheck();
+  await page.keyboard.press('Escape');
   assert.equal(await page.locator('.ap-col-head').isVisible(), false);
   assert.ok(await page.locator('.ap-pkg-card .ap-cell-label').first().isVisible());
   const editBox = await page.getByRole('button', { name: '编辑 playwright' }).boundingBox();
   assert.ok(editBox.x >= 0 && editBox.x + editBox.width <= 390, `移动端行末按钮超出视口：${JSON.stringify(editBox)}`);
   await page.screenshot({ path: 'artifacts/packages-mobile.png', fullPage: true });
+  await pickAll();
   // 手机端：端选择浮层只列端名、不超一屏；「将写入」默认收起、点开才展开；保存按钮不被遮挡
   await page.locator('.ap-paths-btn').click();
   assert.equal(await page.locator('.ap-pick-only span').first().isVisible(), false, '手机端浮层不铺完整路径');
@@ -816,7 +837,7 @@ try {
         const rightBtn = scrollBar.getByRole('button', { name: '向右滚动端列' });
         await scrollBar.waitFor();
         const count = scrollBar.locator('.ap-scroll-count');
-        assert.equal((await count.textContent()).trim(), `${customHarnesses.length + 4} 端`, '提示栏左侧用徽章显示当前对比的端数');
+        assert.equal((await count.textContent()).trim(), `${customHarnesses.length + 5} 端`, '提示栏左侧用徽章显示当前对比的端数');
         assert.equal(await count.evaluate(el => el.scrollWidth <= el.clientWidth), true, '端数徽章完整显示，不被操作提示挤压截断');
         await scrollBar.screenshot({ path: 'artifacts/packages-custom-scroll-hint.png' });
         assert.equal(await leftBtn.isDisabled(), true, '初始在最左端时左移按钮禁用');
@@ -847,10 +868,10 @@ try {
   await page.getByRole('group', { name: '预览的端' }).getByRole('button', { name: '工作 Codex', exact: true }).click();
   await page.screenshot({ path: 'artifacts/packages-custom-rules.png', fullPage: true });
 
-  // 五端（用户截图场景）和十端：首尾滚动、固定操作区与所有视图的列对齐。
+  // 六端（用户截图场景 + Pi）和十端：首尾滚动、固定操作区与所有视图的列对齐。
   const configuredCustom = [...customHarnesses];
-  for (const total of [5, 10]) {
-    customHarnesses = Array.from({ length: total - 4 }, (_, i) => ({ ...configuredCustom[0], id: `extra-${i}`, label: i === 0 ? 'Reclaude' : `测试端 ${i + 1}` }));
+  for (const total of [6, 10]) {
+    customHarnesses = Array.from({ length: total - 5 }, (_, i) => ({ ...configuredCustom[0], id: `extra-${i}`, label: i === 0 ? 'Reclaude' : `测试端 ${i + 1}` }));
     await page.getByRole('tab', { name: /Skills/ }).click();
     await page.getByRole('button', { name: '刷新', exact: true }).click();
     await page.locator('.ap-paths-btn').click();

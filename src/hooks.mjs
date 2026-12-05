@@ -105,7 +105,7 @@ export function hooksFiles(harnessPaths) {
 export async function listHooks(harnessPaths) {
   const files = hooksFiles(harnessPaths);
   const result = Object.fromEntries(harnessIds(harnessPaths).map(h => [h, []]));
-  for (const id of harnessIds(harnessPaths).filter(id => id !== 'antigravity')) {
+  for (const id of harnessIds(harnessPaths).filter(id => id !== 'antigravity' && files[id])) {
     result[id].push(...flattenHooks(eventsOf(await readJson(files[id])), { source: '用户配置', file: files[id] }, { editable: true }));
   }
   // Antigravity 的 hooks.json 外层多一级来源名（如 coding-agents、impeccable）
@@ -133,8 +133,8 @@ const label = h => HARNESS_META[h]?.label ?? h;
 
 // 读出该端配置文件与其中的「事件 → 列表」容器；文件损坏时 readJsonConfig 抛错，绝不覆盖
 async function openHooks(harnessPaths, harness, group) {
-  if (!harnessIds(harnessPaths).includes(harness)) throw new Error(`${label(harness)} 没有可写入的 hooks 配置`);
   const file = hooksFiles(harnessPaths)[harness];
+  if (!harnessIds(harnessPaths).includes(harness) || !file) throw new Error(`${label(harness)} 没有可写入的 hooks 配置`);
   const { data } = await readJsonConfig(file);
   let events;
   if (harness === 'antigravity') {

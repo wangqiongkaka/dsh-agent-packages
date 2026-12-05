@@ -11,6 +11,7 @@ import { readHarnessClaudeCommand, readHarnessClaudeConfigDir, readHarnessCodexC
 // 测试只用临时目录，避免经环境变量读到本机真实的 Claude / Codex 配置
 delete process.env.CLAUDE_CONFIG_DIR;
 delete process.env.CODEX_HOME;
+delete process.env.PI_CODING_AGENT_DIR;
 
 async function setup(t, prefix, options = {}) {
   const base = await mkdtemp(join(tmpdir(), prefix));
@@ -423,7 +424,7 @@ test('插件：只读展示各端已装插件，按「名称@市场」合并；�
   assert.equal(tidy.harnesses.codex, undefined);
   assert.equal(state.plugins.plugins.find(p => p.id === 'browser@openai-bundled').builtin, true);
   assert.equal('marketplaces' in state.plugins, false);
-  assert.deepEqual(state.harnesses.map(h => h.command), ['codex', 'claude', 'agy', ''], '各端插件命令名，提示手工安装用');
+  assert.deepEqual(state.harnesses.map(h => h.command), ['codex', 'claude', 'agy', '', ''], '各端插件命令名，提示手工安装用');
 
   // 插件由各端原生命令手工安装，页面不再执行任何插件或市场命令
   for (const type of ['plugin.toggle', 'plugin.update', 'marketplace.add', 'marketplace.toggle', 'marketplace.refresh', 'marketplace.plugins']) {
@@ -747,7 +748,7 @@ test('自定义 Harness：动态识别、独立目录、两种格式的 Skills/M
   await writeFile(join(pluginDir, 'hooks', 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'plugin-hook' }] }] } }));
   await writeFile(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'private@tools': [{ scope: 'user', version: '1', installPath: pluginDir }] } }));
   let state = await service.state();
-  assert.equal(state.harnesses.length, 6);
+  assert.equal(state.harnesses.length, 7);
   assert.equal(state.harnesses.find(h => h.id === 'custom-codex').label, '工作 Codex');
   assert.equal(state.skills.rows.find(r => r.name === 'plugin-skill').harnesses['custom-claude'].plugin, 'private');
   assert.equal(state.plugins.plugins[0].harnesses['custom-claude'].version, '1');
@@ -779,7 +780,7 @@ test('自定义 Harness：动态识别、独立目录、两种格式的 Skills/M
   for (const file of ['.codex/config.toml', '.codex/AGENTS.md', '.claude.json', '.claude/settings.json', '.claude/CLAUDE.md']) assert.equal(await exists(join(homeDir, file)), false, file);
   entries = [];
   state = await service.state();
-  assert.equal(state.harnesses.length, 4);
+  assert.equal(state.harnesses.length, 5);
   assert.deepEqual(state.instructions.snippets[0].harnesses, snippets[0].harnesses, '移除端配置时仍保留规则选择');
   await assert.rejects(service.action({ type: 'hook.save', harness: 'custom-codex' }), /不支持/);
 });
@@ -935,4 +936,57 @@ test('mcp.save 支持直传 configs 写回额外字段/删除 extra 并校验拒
     }),
     /configs/,
   );
+});
+
+test('Pi 内置端：~/.pi/agent 下的 Skills / MCP / 规则可读写，~/.agents/skills 只读展示，Hooks 与插件不支持', async t => {
+  const { homeDir, service } = await setup(t, 'ap-pi-');
+  const piDir = join(homeDir, '.pi', 'agent');
+  await makeSkill(join(homeDir, '.claude', 'skills'), 'notes');
+  await makeSkill(join(homeDir, '.agents', 'skills'), 'shared-skill');
+  await mkdir(piDir, { recursive: true });
+  await writeFile(join(piDir, 'mcp.json'), JSON.stringify({ $schema: 'https://pi.dev/schemas/mcp.schema.json', mcpServers: { fs: { command: 'npx', args: ['-y', 'fs'], exposure: 'direct' } } }));
+
+  let state = await service.state();
+  const pi = state.harnesses.find(h => h.id === 'pi');
+  assert.equal(pi.label, 'Pi');
+  assert.equal(pi.skillsDir, join(piDir, 'skills'));
+  assert.equal(pi.mcpFile, join(piDir, 'mcp.json'));
+  assert.equal(pi.instructionsFile, join(piDir, 'AGENTS.md'));
+  assert.equal(pi.supportsMcp, true);
+  assert.equal(pi.supportsPlugins, false);
+  assert.equal(pi.hooksFile, undefined);
+  assert.deepEqual(state.hooks.pi, []);
+  assert.deepEqual(state.mcp.rows.find(r => r.key === 'fs').harnesses.pi.extras, { exposure: 'direct' });
+
+  // ~/.agents/skills：Pi 会自动加载，列为只读来源，不再往 Pi 目录建同名软链
+  const shared = state.skills.rows.find(r => r.name === 'shared-skill').harnesses.pi;
+  assert.equal(shared.shared, true);
+  assert.equal(shared.plugin, '~/.agents/skills');
+  assert.equal((await service.action({ type: 'skill.remove', name: 'shared-skill', harness: 'pi' })).ok, false);
+  assert.equal((await service.action({ type: 'skill.sync', name: 'notes', harnesses: ['pi'] })).ok, true);
+  assert.equal(await exists(join(piDir, 'skills', 'notes')), true);
+
+  // MCP：stdio 与 http 均写成 Pi 的 mcpServers 格式，保留文件原有键与未建模字段
+  await service.action({ type: 'mcp.save', key: 'docs', harnesses: ['pi'], spec: { transport: 'http', url: 'https://example.test/mcp', headers: { Authorization: 'Bearer ${DOCS_TOKEN}' }, env: {}, envRefs: [] } });
+  await service.action({ type: 'mcp.save', mode: 'edit', key: 'fs', harnesses: ['pi'], spec: { transport: 'stdio', command: 'npx', args: ['-y', 'fs2'], env: {}, envRefs: ['TOKEN'] } });
+  const saved = JSON.parse(await readFile(join(piDir, 'mcp.json'), 'utf8'));
+  assert.equal(saved.$schema, 'https://pi.dev/schemas/mcp.schema.json');
+  assert.deepEqual(saved.mcpServers.docs, { url: 'https://example.test/mcp', headers: { Authorization: 'Bearer ${DOCS_TOKEN}' } });
+  assert.deepEqual(saved.mcpServers.fs, { command: 'npx', args: ['-y', 'fs2'], env: { TOKEN: '${TOKEN}' }, exposure: 'direct' });
+  await assert.rejects(service.action({ type: 'mcp.save', key: 'bad.key', harnesses: ['pi'], spec: { transport: 'stdio', command: 'x', args: [], env: {}, envRefs: [] } }), /Pi 的 MCP key/);
+  await assert.rejects(service.action({ type: 'mcp.save', key: 'old', harnesses: ['pi'], configs: { pi: { type: 'sse', url: 'https://example.test/sse' } } }), /不支持 sse/);
+
+  // Hooks 没有配置文件：拒绝写入；规则只在开启 Pi 的片段时写入
+  await assert.rejects(service.action({ type: 'hook.save', harness: 'pi', hook: { event: 'Stop', command: 'echo' } }), /没有可写入的 hooks 配置/);
+  assert.equal(state.instructions.harnesses.pi.hasSourceContent, false);
+  await service.action({ type: 'rules.save', snippets: [{ id: 'pi', title: 'Pi 规则', content: '只写 Pi', harnesses: ['pi'] }] });
+  assert.equal(await readFile(join(piDir, 'AGENTS.md'), 'utf8'), '只写 Pi\n');
+});
+
+test('Pi 内置端：PI_CODING_AGENT_DIR 指定配置目录', async t => {
+  process.env.PI_CODING_AGENT_DIR = '~/custom-pi';
+  t.after(() => { delete process.env.PI_CODING_AGENT_DIR; });
+  const { homeDir, service } = await setup(t, 'ap-pi-dir-');
+  const pi = (await service.state()).harnesses.find(h => h.id === 'pi');
+  assert.equal(pi.mcpFile, join(homeDir, 'custom-pi', 'mcp.json'));
 });
