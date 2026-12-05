@@ -171,7 +171,7 @@ components:
 
 ### 自定义端扩展
 
-端列表包含 `harness-plugin.customHarnesses` 中的 Codex / Claude Code 自定义端，名称和 ID 由宿主配置提供，各视图复用对应类型的现有能力。超过四端时（内置端已有 5 个，「全部端」默认即进入此布局），所有宽度均使用固定端列（`60px`，表头用简称，完整名称保留在悬停与无障碍标签中），表头与状态始终一端一列、不换行；仅在实际溢出时才启用矩阵内部横向滚动与吸顶控制栏（左侧提示支持悬停表头或按住 Shift 滚轮横移，右侧提供左右步进按钮），并用较深边界细线提示可滚方向、采用细暗色滚动条并在底部预留 `12px` 安全间距以免遮挡最后一行，名称与行末操作固定两侧，固定区铺满整行高度，表头操作占位与数据行同宽，普通和悬停底色与整行一致，页面本身不横向溢出。四端及以下保留原有响应式布局。端选择浮层限制高度且可滚动，多端表单和规则预览的端按钮可换行；长名称截断，完整名称保留在悬停与无障碍标签中。
+端列表包含 `harness-plugin.customHarnesses` 中的 Codex / Claude Code 自定义端，名称和 ID 由宿主配置提供，各视图复用对应类型的现有能力。超过四端时（内置端已有 5 个，「全部端」默认即进入此布局），所有宽度均使用固定端列（`60px`，表头用简称，完整名称保留在悬停与无障碍标签中），表头与状态始终一端一列、不换行；仅在实际溢出时才启用矩阵内部横向滚动，矩阵上方不放控制栏：悬停表头或按住 Shift 用滚轮横移，并用较深边界细线提示可滚方向；细暗色滚动条平时隐藏、只在横向滚动时显示（停下约 0.8 秒后隐藏），底部预留 `12px` 安全间距以免遮挡最后一行，名称与行末操作固定两侧，固定区铺满整行高度，表头操作占位与数据行同宽，普通和悬停底色与整行一致，页面本身不横向溢出。四端及以下保留原有响应式布局。端选择浮层限制高度且可滚动，多端表单和规则预览的端按钮可换行；长名称截断，完整名称保留在悬停与无障碍标签中。
 
 ## Elevation & Depth
 
@@ -280,7 +280,7 @@ components:
    - 来源：Claude Code 账号目录 `settings.json` 的 `hooks`；Codex `~/.codex/hooks.json`；Antigravity `~/.gemini/config/hooks.json`（外层是来源名，如 `coding-agents`，来源列写该名字）；DSH 原生没有 hooks 机制；Pi 的 hooks 由 TS 扩展实现、没有配置文件，分组标题旁写「没有 hooks 机制」，「添加 Hook」的端单选里不列 Pi。用户配置的来源列写「用户配置」。
    - 插件自带的 hooks 只列各端已启用的插件（启用判断同 Skills），来源写「插件 X」：取插件清单（Claude Code `.claude-plugin/plugin.json`，Codex 先 `.codex-plugin/` 再 `.claude-plugin/`，Antigravity 根目录 `plugin.json`）的 `hooks` 字段，可为文件路径、路径数组或直接写在清单里；没有该字段时用默认文件（`hooks/hooks.json`，Antigravity 另含根目录 `hooks.json`）。列表项可以是 `{ matcher, hooks: [...] }` 分组，也可以直接是一条 hook；MCP 工具型 hook 显示为「MCP 工具 server · tool」。项目级 hooks（各项目目录里的配置）不列。
 4. **插件**：只读。插件由用户用各端原生命令手工安装（「本机路径」下拉给出各端命令：`codex plugin`、`claude plugin`（取配置的 claudeCommand）、`agy plugin`；DSH 原生与 Pi 没有插件机制，Pi 的 packages / extensions 不纳入此页），页面不提供安装、卸载、更新，也不提供市场的添加、移除、刷新与浏览。
-   - **已安装**组：行 = 任一端已装的插件（`名称@市场`；Antigravity 没有市场名，按名称并入），版本取自各端记录（Claude Code `installed_plugins.json`、Codex `config.toml` 的 `[plugins."…"]` 与插件缓存、Antigravity `~/.gemini/config/plugins/`），只读文件，不调用任何插件 CLI。各端格子是只读状态格（`MatrixCells`，`role="img"`）：已安装显示 ✓（标签写明版本），未安装与 DSH 原生、Pi 显示短横（标签写明「未安装」或「没有插件机制」），不出现可开启的「+」。没有行末动作，矩阵用两列网格。
+   - **已安装**组：行 = 任一端已装的插件（名称一行，所属市场在下一行用说明文字显示，两者不抢同一行；Antigravity 没有市场名，按名称并入），版本取自各端记录（Claude Code `installed_plugins.json`、Codex `config.toml` 的 `[plugins."…"]` 与插件缓存、Antigravity `~/.gemini/config/plugins/`），只读文件，不调用任何插件 CLI。各端格子是只读状态格（`MatrixCells`，`role="img"`）：已安装显示 ✓（标签写明版本），未安装与 DSH 原生、Pi 显示短横（标签写明「未安装」或「没有插件机制」），不出现可开启的「+」。没有行末动作，矩阵用两列网格。
    - Codex 内置市场（`openai-bundled`、`openai-primary-runtime`）的插件归入单独的折叠组，不与第三方插件混排。
 5. **规则**：规则由多条片段组成，开关决定写入哪些端，各端文件严格等于开启片段按顺序拼接（去首尾空行、空行分隔）。
    - 展开片段编辑标题与正文；上移 / 下移；删除（行内确认）；「新建片段」紧凑主操作按钮置于「规则片段」分组表头右侧操作列。

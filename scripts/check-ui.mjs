@@ -533,6 +533,7 @@ try {
   assert.equal(await page.locator('.ap-paths-list').isVisible(), false, '点别处收起');
   assert.equal(await page.getByText(/插件请用各端原生命令手工安装|直接读取 4 端/).count(), 0, '视图说明文字已去掉');
   assert.equal(await page.locator('.ap-pkg-card', { hasText: 'browser' }).count(), 0, '内置插件默认折叠');
+  assert.equal((await row('tidy').locator('.ap-row-meta').textContent()).trim(), 'tools', '插件所属市场显示在名称下一行');
   await page.locator('.ap-matrix-group', { hasText: '内置插件' }).getByRole('button', { name: '展开' }).click();
   await row('browser').waitFor();
   await page.screenshot({ path: 'artifacts/packages-plugins.png', fullPage: true });
@@ -822,7 +823,7 @@ try {
     };
     await checkColumns();
     if (width === 1360) {
-      assert.equal(await page.locator('.ap-scroll-bar').count(), 0, '宽屏能放得下 6 端时不显示横向滚动条和提示栏');
+      assert.equal(await scroller.evaluate(el => el.scrollWidth > el.clientWidth), false, '宽屏能放得下 6 端时不需要横向滚动');
     }
     if (width < 760) {
       assert.equal(await scroller.evaluate(el => el.scrollWidth > el.clientWidth), true, '空间不足时矩阵可横向滚动');
@@ -832,33 +833,25 @@ try {
       assert.equal(await last.evaluate(el => { const r = el.getBoundingClientRect(); const s = el.closest('.ap-matrix-scroll').getBoundingClientRect(); return r.left >= s.left && r.right <= s.right; }), true, '滚动后可完整查看最后一个端');
       await scroller.evaluate(el => { el.scrollLeft = 0; });
       if (width === 585) {
-        const scrollBar = page.locator('.ap-scroll-bar');
-        const leftBtn = scrollBar.getByRole('button', { name: '向左滚动端列' });
-        const rightBtn = scrollBar.getByRole('button', { name: '向右滚动端列' });
-        await scrollBar.waitFor();
-        const count = scrollBar.locator('.ap-scroll-count');
-        assert.equal((await count.textContent()).trim(), `${customHarnesses.length + 5} 端`, '提示栏左侧用徽章显示当前对比的端数');
-        assert.equal(await count.evaluate(el => el.scrollWidth <= el.clientWidth), true, '端数徽章完整显示，不被操作提示挤压截断');
-        await scrollBar.screenshot({ path: 'artifacts/packages-custom-scroll-hint.png' });
-        assert.equal(await leftBtn.isDisabled(), true, '初始在最左端时左移按钮禁用');
-        assert.equal(await rightBtn.isDisabled(), false, '存在右侧溢出时右移按钮可用');
+        assert.equal(await page.locator('.ap-scroll-bar').count(), 0, '不显示矩阵上方的横移控制栏');
+        const barColor = () => scroller.evaluate(el => getComputedStyle(el).scrollbarColor);
+        assert.match(await barColor(), /^(transparent|rgba\(0, 0, 0, 0\)) /, '静止时横向滚动条隐藏');
         const headBox = await page.locator('.ap-col-head').boundingBox();
         await page.mouse.move(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
         await page.mouse.wheel(0, 30);
         await page.waitForFunction(() => document.querySelector('.ap-matrix-scroll')?.scrollLeft > 0);
-        await scroller.evaluate(el => { el.scrollLeft = 0; });
-        await page.waitForFunction(() => document.querySelector('.ap-matrix-scroll')?.scrollLeft === 0);
-        await rightBtn.click();
-        await page.waitForFunction(() => document.querySelector('.ap-matrix-scroll')?.scrollLeft > 0);
-        assert.equal(await leftBtn.isDisabled(), false, '右移后左移按钮启用');
+        await page.waitForFunction(() => document.querySelector('.ap-matrix-scroll')?.classList.contains('is-scrolling'));
+        assert.doesNotMatch(await barColor(), /^(transparent|rgba\(0, 0, 0, 0\)) /, '滚动时显示横向滚动条');
+        await page.screenshot({ path: 'artifacts/packages-custom-scroll-controls.png', fullPage: true });
+        await page.waitForFunction(() => !document.querySelector('.ap-matrix-scroll')?.classList.contains('is-scrolling'));
+        assert.match(await barColor(), /^(transparent|rgba\(0, 0, 0, 0\)) /, '停止滚动后滚动条重新隐藏');
         const bottomGap = await scroller.evaluate(el => {
           const rowRect = el.querySelector('.ap-matrix-row:last-child').getBoundingClientRect();
           const boxRect = el.getBoundingClientRect();
           return Math.round(boxRect.bottom - rowRect.bottom);
         });
         assert.ok(bottomGap >= 8, `底部为横向滚动条预留足够空间，避免遮挡最后一行：gap=${bottomGap}`);
-        await page.screenshot({ path: 'artifacts/packages-custom-scroll-controls.png', fullPage: true });
-        await leftBtn.click();
+        await scroller.evaluate(el => { el.scrollLeft = 0; });
         await page.waitForFunction(() => document.querySelector('.ap-matrix-scroll')?.scrollLeft === 0);
       }
     }
@@ -926,7 +919,7 @@ try {
       }
       const name = await card.locator('.ap-row-main').boundingBox();
       if (total === 10 && tabName.source === 'Skills') {
-        await page.locator('.ap-scroll-bar').getByRole('button', { name: '向右滚动端列' }).click();
+        await scrolling.evaluate(el => { el.scrollLeft = el.clientWidth / 2; });
         await page.waitForFunction(() => document.querySelector('.ap-matrix-scroll')?.scrollLeft > 0);
         await page.mouse.move(0, 0);
         await page.screenshot({ path: 'artifacts/packages-ten-skills-controls.png', fullPage: true });

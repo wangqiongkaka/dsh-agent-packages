@@ -49,10 +49,11 @@ export function Glyph({ status }) {
   );
 }
 
-// 多端共享一个滚动面，表头与所有行保持同一列宽与滚动位置；仅在溢出时显示吸顶横移控件并支持表头/Shift 滚轮。
+// 多端共享一个滚动面，表头与所有行保持同一列宽与滚动位置；溢出时支持表头/Shift 滚轮横移，滚动条只在滚动时显示。
 function ScrollableMatrix({ harnesses, className, children }) {
   const scrollerRef = useRef(null);
   const [nav, setNav] = useState({ overflow: false, left: false, right: false });
+  const [scrolling, setScrolling] = useState(false);
 
   useEffect(() => {
     const el = scrollerRef.current;
@@ -64,8 +65,16 @@ function ScrollableMatrix({ harnesses, className, children }) {
       const right = overflow && el.scrollLeft < max - 2;
       setNav(prev => (prev.overflow === overflow && prev.left === left && prev.right === right ? prev : { overflow, left, right }));
     };
+    // 滚动条平时隐藏，横向滚动时显示，停下约 0.8 秒后再隐藏
+    let hideTimer;
+    const onScroll = () => {
+      sync();
+      setScrolling(true);
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => setScrolling(false), 800);
+    };
     sync();
-    el.addEventListener('scroll', sync, { passive: true });
+    el.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', sync);
     const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(sync) : null;
     ro?.observe(el);
@@ -86,51 +95,25 @@ function ScrollableMatrix({ harnesses, className, children }) {
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => {
-      el.removeEventListener('scroll', sync);
+      clearTimeout(hideTimer);
+      el.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', sync);
       el.removeEventListener('wheel', onWheel);
       ro?.disconnect();
     };
   }, [harnesses.length]);
 
-  const stepScroll = dir => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const step = Math.max(120, Math.round(el.clientWidth * 0.45));
-    const behavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-    el.scrollBy({ left: dir * step, behavior });
-  };
-
   const scrollClass = [
     'ap-matrix-scroll',
     nav.overflow && 'is-overflowing',
     nav.left && 'can-left',
     nav.right && 'can-right',
+    scrolling && 'is-scrolling',
   ].filter(Boolean).join(' ');
 
   return (
     <div className="ap-matrix-frame">
-      {nav.overflow && (
-        <div className="ap-scroll-bar">
-          <span className="ap-scroll-hint">
-            <span className="ap-badge ap-scroll-count" title={`共 ${harnesses.length} 端对比`}>{harnesses.length} 端</span>
-            <span className="ap-scroll-tip">悬停表头或按住 <kbd className="ap-kbd">Shift</kbd> 滚轮横移</span>
-          </span>
-          <div className="ap-scroll-nav" role="group" aria-label="横向滚动端列">
-            <button type="button" className="ap-scroll-btn" aria-label="向左滚动端列" disabled={!nav.left} onClick={() => stepScroll(-1)}>
-              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                <path d="M10 4L6 8l4 4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-            <button type="button" className="ap-scroll-btn" aria-label="向右滚动端列" disabled={!nav.right} onClick={() => stepScroll(1)}>
-              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                <path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-          </div>
-        </div>
-      )}
-      <div ref={scrollerRef} className={scrollClass} role="region" aria-label="各端对比，可横向滚动" tabIndex={0}>
+      <div ref={scrollerRef} className={scrollClass} role="region" aria-label="各端对比，可横向滚动（悬停表头或按住 Shift 滚轮横移）" tabIndex={0}>
         <div className={`${className} ap-matrix-many`} style={{ '--ap-harness-count': harnesses.length }}>{children}</div>
       </div>
     </div>

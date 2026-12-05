@@ -881,8 +881,9 @@
   border-radius: 12px;
   background: var(--ap-bg);
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--ap-text) 26%, transparent) transparent;
+  scrollbar-color: transparent transparent;
 }
+.ap-matrix-scroll.is-scrolling { scrollbar-color: color-mix(in srgb, var(--ap-text) 26%, transparent) transparent; }
 .ap-matrix-scroll.is-overflowing { padding-bottom: 12px; }
 .ap-matrix-scroll.is-overflowing .ap-matrix-many > :last-child { border-bottom: 1px solid var(--ap-row-line); }
 .ap-matrix-scroll.can-left .ap-row-main,
@@ -892,52 +893,6 @@
 .ap-matrix-scroll:focus-visible { outline: 2px solid var(--ap-accent); outline-offset: 2px; }
 .ap-matrix-frame { min-width: 0; max-width: 100%; }
 .ap-matrix-frame:has(.ap-rules-main) { flex: 999 1 520px; }
-.ap-scroll-bar {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 0 6px;
-  background: var(--ap-bg);
-}
-.ap-scroll-hint { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--ap-muted); font-size: 12px; min-width: 0; }
-.ap-scroll-count { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ap-scroll-tip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ap-kbd {
-  display: inline-block;
-  padding: 0 4px;
-  border: 1px solid var(--ap-line);
-  border-bottom-width: 2px;
-  border-radius: 4px;
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 15px;
-  color: var(--ap-text);
-}
-.ap-scroll-nav { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.ap-scroll-btn {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: 1px solid var(--ap-line);
-  border-radius: 6px;
-  background: var(--ap-bg);
-  color: var(--ap-text);
-  cursor: pointer;
-}
-.ap-scroll-btn:hover:not(:disabled) {
-  background: var(--ap-hover);
-  border-color: color-mix(in srgb, var(--ap-text) 24%, transparent);
-}
-.ap-scroll-btn:disabled { opacity: 0.35; cursor: default; }
 .ap-matrix-many,
 .ap-matrix.ap-matrix-many {
   --ap-col: 60px;
@@ -974,7 +929,6 @@
 @container ap (max-width: 460px) {
   .ap-matrix-many,
   .ap-matrix.ap-matrix-many { display: grid; --ap-name-col: 140px; }
-  .ap-scroll-btn { width: 32px; height: 32px; }
   .ap-matrix-many .ap-matrix-group, .ap-matrix-many .ap-matrix-row { display: grid; grid-template-columns: subgrid; padding: 0; column-gap: 0; }
   .ap-matrix-many .ap-matrix-group > .ap-group-title { flex: initial; }
   .ap-matrix-many .ap-col-head { display: flex; }
