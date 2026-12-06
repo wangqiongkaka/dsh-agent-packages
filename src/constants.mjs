@@ -27,7 +27,7 @@ export function resolveClaudeCodePaths(home, explicitConfigDir = '') {
   };
 }
 
-// 与 Codex 原生 CODEX_HOME 规则一致：未指定时用 ~/.codex
+// 与 Codex 原生 CODEX_HOME 规则一致：未指定时用 ~/.codex；共享目录仍按该进程 HOME 解析
 export function resolveCodexPaths(home, explicitConfigDir = '') {
   const resolvedHome = resolve(home);
   const explicit = resolveConfigPath(explicitConfigDir, resolvedHome);
@@ -35,7 +35,9 @@ export function resolveCodexPaths(home, explicitConfigDir = '') {
   return {
     configDir,
     explicitConfigDir: explicit,
+    home: resolvedHome,
     skillsDir: join(configDir, 'skills'),
+    adminSkillsDir: '/etc/codex/skills',
     mcpFile: join(configDir, 'config.toml'),
     mcpFormat: 'toml',
     instructionsFile: join(configDir, 'AGENTS.md'),

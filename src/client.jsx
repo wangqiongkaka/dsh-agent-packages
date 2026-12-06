@@ -131,7 +131,7 @@ function harnessStrip(state, tab) {
     title: h.label,
     value: tab === 'skills' ? h.skillsDir
       : tab === 'mcp' ? (h.mcpFile || '没有 MCP 配置文件')
-        : tab === 'plugins' ? (h.supportsPlugins ? `${h.command} plugin` : '没有插件机制')
+        : tab === 'plugins' ? (h.pluginsFile || (h.supportsPlugins ? `${h.command} plugin` : '没有插件机制'))
           : (h.hooksFile || '没有 hooks 机制'),
     mono: tab === 'mcp' ? Boolean(h.mcpFile) : tab === 'plugins' ? h.supportsPlugins : tab === 'hooks' ? Boolean(h.hooksFile) : true,
   }));

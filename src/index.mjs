@@ -4,6 +4,7 @@ import z from '@deepseek-ai/schemastery';
 import { ENDPOINT, PLUGIN_ID } from './constants.mjs';
 import { PackageManagerService } from './service.mjs';
 import { apiHandler } from './api.mjs';
+import { readDshSkillConfigs } from './dsh-skills.mjs';
 import { readHarnessClaudeCommand, readHarnessClaudeConfigDir, readHarnessCodexCommand, readHarnessCodexConfigDir, readHarnessCustomHarnesses } from './claude-command.mjs';
 
 export const name = PLUGIN_ID;
@@ -20,6 +21,7 @@ export async function apply(ctx, config = {}) {
   const manager = new PackageManagerService({
     root,
     customHarnesses: () => readHarnessCustomHarnesses(getSettings, () => ctx.get('configEditor')),
+    dshSkillConfigs: () => readDshSkillConfigs(() => ctx.get('configEditor')),
     claudeCommand: () => readHarnessClaudeCommand(getSettings),
     claudeConfigDir: () => readHarnessClaudeConfigDir(getSettings),
     codexCommand: () => readHarnessCodexCommand(getSettings),

@@ -43,13 +43,13 @@ function entryLabel(entry) {
   if (!entry) return '没有';
   if (entry.broken) return `失效软链 · ${entry.path}`;
   if (entry.plugin) return `${skillOriginLabel(entry)} · ${entry.path}`;
-  return entry.isSymlink ? `软链 → ${entry.real}` : `实体目录 ${entry.path}`;
+  return entry.isSymlink ? `软链 → ${entry.real}` : `${entry.isFile ? '文件' : '实体目录'} ${entry.path}`;
 }
 
 function dependentHarnesses(row, harness) {
   const entry = row.harnesses[harness];
   if (!entry || entry.plugin || entry.isSymlink || !entry.real) return [];
-  return HARNESS_IDS.filter(h => h !== harness && row.harnesses[h]?.isSymlink && row.harnesses[h].real === entry.real);
+  return HARNESS_IDS.filter(h => h !== harness && row.harnesses[h]?.real === entry.real);
 }
 
 export function SkillsView({ ctx }) {
@@ -78,7 +78,7 @@ export function SkillsView({ ctx }) {
       ? `将删除 ${label} 的失效软链 ${entry.path}。`
       : entry.isSymlink
         ? `将删除 ${label} 的软链 ${entry.path}（源目录不受影响）。`
-        : `将把 ${label} 的实体目录 ${entry.path} 移入回收目录 ${state.trashDir}，可从回收目录手工恢复。`;
+        : `将把 ${label} 的${entry.isFile ? '文件' : '实体目录'} ${entry.path} 移入回收目录 ${state.trashDir}，可从回收目录手工恢复。`;
     const button = entry.isSymlink || entry.broken ? '确认删除' : '确认移入回收目录';
     ask(`skill:${row.name}`, text, button, () => run({ type: 'skill.remove', name: row.name, harness }, `skill:${row.name}:${harness}`));
   };

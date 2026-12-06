@@ -5,7 +5,7 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
-import { chromium, webkit } from '@playwright/test';
+import { chromium, expect, webkit } from '@playwright/test';
 import { PackageManagerService } from '../src/service.mjs';
 import { apiHandler, ENDPOINT } from '../src/api.mjs';
 import { readCodexMcpServers, readJsonMcpServers } from '../src/config-editors.mjs';
@@ -13,6 +13,9 @@ import { readCodexMcpServers, readJsonMcpServers } from '../src/config-editors.m
 // 验收只用临时目录，避免经环境变量读到本机真实的 Claude / Codex 配置
 delete process.env.CLAUDE_CONFIG_DIR;
 delete process.env.CODEX_HOME;
+delete process.env.PI_CODING_AGENT_DIR;
+delete process.env.DSH_AGENTS_HOME;
+delete process.env.DSH_BUNDLED_SKILL_DIR;
 
 const base = await mkdtemp(join(tmpdir(), 'ap-ui-'));
 const homeDir = join(base, 'home');
@@ -31,6 +34,7 @@ async function makeSkill(dir, name) {
 try {
   // —— Skills：notes 只在 Claude（实体目录）；other 只在 Codex；shared-a / shared-b 四端一致；stale 在 Antigravity 是失效软链
   const source = join(homeDir, '.agents', 'skills');
+  await makeSkill(source, 'shared-only');
   await makeSkill(join(claudeDir, 'skills'), 'notes');
   await makeSkill(join(codexDir, 'skills'), 'other');
   for (const name of ['shared-a', 'shared-b']) {
@@ -64,6 +68,9 @@ try {
     '[plugins."browser@openai-bundled"]',
     'enabled = true',
     '',
+    '[plugins."ponytail@ponytail"]',
+    'enabled = true',
+    '',
   ].join('\n'));
   await writeFile(join(homeDir, '.claude.json'), JSON.stringify({
     theme: 'dark',
@@ -77,9 +84,29 @@ try {
   const tidyDir = join(claudeDir, 'plugins', 'cache', 'tools', 'tidy', '1.0.0');
   await mkdir(tidyDir, { recursive: true });
   await makeSkill(join(tidyDir, 'skills'), 'tidy-helper');
-  await writeFile(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'tidy@tools': [{ scope: 'user', version: '1.0.0', installPath: tidyDir }] } }));
+  await writeFile(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: {
+    'tidy@tools': [{ scope: 'user', version: '1.0.0', installPath: tidyDir }],
+    'ponytail@ponytail': [{ scope: 'user', version: '5.3.3' }],
+  } }));
   await mkdir(join(agyDir, 'plugins', 'tidy'), { recursive: true });
   await writeFile(join(agyDir, 'plugins', 'tidy', 'plugin.json'), '{"name":"tidy","version":"1.0.1"}');
+  await mkdir(join(agyDir, 'plugins', 'ponytail'), { recursive: true });
+  await writeFile(join(agyDir, 'plugins', 'ponytail', 'plugin.json'), '{"name":"ponytail","version":"5.3.3"}');
+  const piDir = join(homeDir, '.pi', 'agent');
+  const piPackage = join(piDir, 'git', 'github.com', 'DietrichGebert', 'ponytail');
+  await mkdir(piPackage, { recursive: true });
+  await writeFile(join(piPackage, 'package.json'), '{"name":"@dietrichgebert/ponytail","version":"5.3.3"}');
+  await writeFile(join(piPackage, 'plugin.json'), '{"name":"ponytail"}');
+  await makeSkill(join(piPackage, 'skills'), 'pi-package-skill');
+  await mkdir(join(piDir, 'skills', 'empty-folder'), { recursive: true });
+  await writeFile(join(piDir, 'skills', 'single.md'), '---\nname: standalone-skill\ndescription: 平铺 Skill\n---\n');
+  const hindsightDir = join(homeDir, '.hindsight', 'coding-agents');
+  await mkdir(join(hindsightDir, 'dist'), { recursive: true });
+  await writeFile(join(hindsightDir, 'package.json'), '{"name":"@vectorize-io/hindsight-coding-agents","version":"0.9.1"}');
+  const piExtension = join(hindsightDir, 'dist', 'pi.js');
+  await writeFile(piExtension, 'throw new Error("只读扫描不得执行扩展");');
+  const piSettings = { packages: ['git:github.com/DietrichGebert/ponytail'], extensions: [piExtension] };
+  await writeFile(join(piDir, 'settings.json'), JSON.stringify(piSettings));
 
   // —— DSH 原生的 MCP：cordis.patch.yml 里一条 dsh-mcp-client 配置
   await mkdir(join(dshHome, 'profiles', 'desktop'), { recursive: true });
@@ -248,6 +275,33 @@ try {
   assert.equal(await exists(join(codexDir, 'skills', 'other')), false);
   const trashStamps = await readdir(join(dshHome, 'dsh-agent-packages', 'trash'));
   assert.equal(await exists(join(dshHome, 'dsh-agent-packages', 'trash', trashStamps[0], 'codex', 'other', 'SKILL.md')), true);
+  await pickAll();
+
+  // 新来源：共享目录在 Codex / DSH / Pi 中只读，Pi 包内 Skill 无移除/同步入口，平铺文件可安全回收。
+  for (const name of ['Codex', 'DSH 原生', 'Pi']) assert.equal(await sw(row('shared-only'), name).isDisabled(), true, `${name} 的共享 Skill 只读`);
+  assert.equal(await row('shared-only').getByRole('button', { name: /同步到其他端/ }).count(), 0);
+  await pickOnly('Pi');
+  await page.getByRole('button', { name: '关闭提示' }).evaluateAll(buttons => buttons.forEach(button => button.click()));
+  await row('pi-package-skill').getByRole('button', { name: 'pi-package-skill', exact: true }).click();
+  assert.match(await row('pi-package-skill').innerText(), /插件 .*ponytail/);
+  assert.equal(await row('pi-package-skill').getByRole('button', { name: /移除|同步到其他端/ }).count(), 0);
+  assert.equal(await row('shared-only').getByRole('button', { name: /移除|同步到其他端/ }).count(), 0);
+  assert.equal(await page.locator('.ap-pkg-title', { hasText: 'empty-folder' }).count(), 0, '空目录不误报安装');
+  await row('standalone-skill').getByRole('button', { name: 'standalone-skill', exact: true }).click();
+  assert.match(await row('standalone-skill').innerText(), /文件 .*single\.md/);
+  assert.equal(await row('standalone-skill').getByRole('button', { name: /同步到其他端/ }).count(), 0, '文件不能作为目录同步');
+  for (const width of [1360, 585, 390, 320]) {
+    await page.setViewportSize({ width, height: 1000 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await page.screenshot({ path: `artifacts/packages-skills-sources-${width}.png`, fullPage: true });
+  }
+  await page.setViewportSize({ width: 1360, height: 1000 });
+  await row('standalone-skill').getByRole('button', { name: '从 Pi 移除 standalone-skill' }).click();
+  assert.match(await row('standalone-skill').locator('.ap-confirm p').innerText(), /将把 Pi 的文件 .*single\.md 移入回收目录/);
+  await row('standalone-skill').getByRole('button', { name: '确认移入回收目录' }).click();
+  await row('standalone-skill').waitFor({ state: 'detached' });
+  assert.equal(await exists(join(piDir, 'skills', 'single.md')), false);
+  assert.equal(await exists(join(piPackage, 'skills', 'pi-package-skill', 'SKILL.md')), true, '包内文件未受影响');
   await pickAll();
 
   // 2. MCP：添加 / 编辑写入所选端、跨格式翻译、格子只能移除；DSH 原生写 cordis.patch.yml
@@ -501,7 +555,38 @@ try {
   assert.equal(await tidy.getByRole('img', { name: 'DSH 原生：没有插件机制' }).count(), 1);
   assert.equal(await page.getByRole('button', { name: '添加市场' }).count(), 0);
   assert.equal(await page.locator('.ap-matrix-group', { hasText: '市场' }).count(), 0);
-  // 本机路径收在下拉里：插件视图给出各端命令；Esc 或点别处收起
+  assert.equal(await page.locator('.ap-pkg-card', { hasText: 'ponytail' }).count(), 1, 'Pi Ponytail 与其他端合并同一行');
+  assert.equal(await row('ponytail').getByRole('img', { name: 'Pi：已安装 5.3.3（资源包）', exact: true }).count(), 1);
+  await page.locator('.ap-matrix-frame').screenshot({ path: 'artifacts/packages-pi-plugins-matrix.png' });
+  await pickOnly('Pi');
+  assert.equal(await row('ponytail').locator('.ap-row-meta').innerText(), '资源包');
+  assert.equal(await page.locator('.ap-pkg-card').count(), 2, 'Pi 单端列出资源包及本地扩展');
+  await row('hindsight-coding-agents').getByRole('button').click();
+  assert.match(await row('hindsight-coding-agents').innerText(), /本地扩展/);
+  assert.match(await row('hindsight-coding-agents').locator('.ap-row-detail').innerText(), /0\.9\.1/);
+  assert.match(await row('hindsight-coding-agents').locator('.ap-row-detail').innerText(), /dist\/pi\.js/);
+  await page.locator('.ap-paths-btn').click();
+  await page.locator('.ap-paths-list').getByText(join(piDir, 'settings.json'), { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  for (const width of [1360, 585, 390, 320]) {
+    await page.setViewportSize({ width, height: 1000 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `Pi 插件 ${width}px 无整页横向溢出`);
+    await page.locator('.ap').screenshot({ path: `artifacts/packages-pi-plugins-${width}.png` });
+  }
+  await writeFile(join(piDir, 'settings.json'), '{}');
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await page.getByText('还没有已安装的资源包或本地扩展。', { exact: true }).waitFor();
+  await writeFile(join(piDir, 'settings.json'), '{"secret":"do-not-expose",');
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await page.locator('.ap-read-errors').getByText(/JSON 格式错误/).waitFor();
+  assert.doesNotMatch(await page.locator('.ap-read-errors').innerText(), /do-not-expose/);
+  await writeFile(join(piDir, 'settings.json'), JSON.stringify(piSettings));
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await row('ponytail').waitFor();
+  await pickAll();
+  await page.setViewportSize({ width: 1360, height: 1000 });
+  assert.equal(await page.locator('.ap-read-errors').count(), 0, '修复配置并刷新后清除错误');
+  // 本机路径收在下拉里：插件视图给出各端命令或 Pi 配置文件；Esc 或点别处收起
   assert.equal(await page.locator('.ap-paths-list').isVisible(), false);
   await page.locator('.ap-paths-btn').click();
   await page.locator('.ap-paths-list').getByText('claude plugin').waitFor();
@@ -867,7 +952,7 @@ try {
         const scrollbar = page.locator('.ap-matrix-scrollbar');
         const barOpacity = () => scrollbar.evaluate(el => getComputedStyle(el).opacity);
         await page.waitForFunction(() => !document.querySelector('.ap-matrix-scroll')?.classList.contains('is-scrolling'));
-        assert.equal(await barOpacity(), '0', '静止时横向滚动条隐藏');
+        await expect.poll(barOpacity, { message: '静止时横向滚动条隐藏' }).toBe('0');
         assert.equal(await scrollbar.evaluate(el => getComputedStyle(el).pointerEvents), 'none', '隐藏滚动条不遮挡末行');
         const idleHeight = (await scroller.boundingBox()).height;
         const headBox = await page.locator('.ap-col-head').boundingBox();
@@ -883,7 +968,7 @@ try {
         assert.equal(await scrollbar.evaluate(el => el.scrollLeft), await scroller.evaluate(el => el.scrollLeft), '操作滚动条能滚到内容末端');
         await page.screenshot({ path: 'artifacts/packages-custom-scroll-controls.png', fullPage: true });
         await page.waitForFunction(() => !document.querySelector('.ap-matrix-scroll')?.classList.contains('is-scrolling'));
-        assert.equal(await barOpacity(), '0', '停止滚动后滚动条重新隐藏');
+        await expect.poll(barOpacity, { message: '停止滚动后滚动条重新隐藏' }).toBe('0');
         assert.equal((await scroller.boundingBox()).height, idleHeight, '滚动条隐藏时卡片不变高');
         await scroller.focus();
         await page.keyboard.press('ArrowLeft');

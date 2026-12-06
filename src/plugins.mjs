@@ -1,8 +1,9 @@
 import { harnessPath, harnessIds, harnessKind } from './shared.mjs';
-import { readdir, readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { readPiPlugins } from './pi-plugins.mjs';
 
-export const PLUGIN_HARNESSES = ['codex', 'claude-code', 'antigravity'];
+export const PLUGIN_HARNESSES = ['codex', 'claude-code', 'antigravity', 'pi'];
 // Codex 随应用自带的市场，插件归入单独的折叠组
 export const BUILTIN_MARKETPLACES = ['openai-bundled', 'openai-primary-runtime'];
 
@@ -28,7 +29,7 @@ function splitId(id) {
   return at > 0 ? [id.slice(0, at), id.slice(at + 1)] : [id, ''];
 }
 
-// 只读文件识别三端已装的插件，不调用任何 CLI（Codex 的 plugin list 会在线拉取，可能挂起很久）
+// 供 Skills / Hooks 复用的三端插件清单；Pi 独立解析资源，避免误读其他端的 hooks。
 export async function readPluginState(harnessPaths) {
   const state = {};
 
@@ -42,11 +43,11 @@ export async function readPluginState(harnessPaths) {
       state[id] = {
         plugins: await Promise.all(Object.entries(claudeInstalled?.plugins ?? {}).map(async ([id, entries]) => {
           const [name, marketplace] = splitId(id);
-          const entry = Array.isArray(entries) ? (entries.find(e => e?.scope === 'user') ?? entries[0]) : entries;
+          const entry = Array.isArray(entries) ? (entries.find(e => e?.scope === 'user') ?? entries.find(e => e?.scope === 'managed' || !e?.scope) ?? entries[0]) : entries;
           let version = typeof entry?.version === 'string' && entry.version !== 'unknown' ? entry.version.trim() : '';
           if (!version) version = await manifestVersion(entry?.installPath);
           if (!version && typeof entry?.gitCommitSha === 'string') version = entry.gitCommitSha.slice(0, 7);
-          return { name, marketplace, version, installPath: entry?.installPath || '', enabled: claudeEnabled[id] !== false };
+          return { name, marketplace, version, installPath: entry?.installPath || '', scope: entry?.scope, enabled: claudeEnabled[id] !== false };
         })),
       };
     } else if (kind === 'codex') {
@@ -85,15 +86,44 @@ export async function readPluginState(harnessPaths) {
   return state;
 }
 
-// 各端已启用插件自带的 Skills 目录：{ 端: [{ dir, plugin }] }，供 Skills 列表一并展示
+// 各端已启用插件的默认/清单 Skills 路径；单个来源失败保留其他插件并回传诊断。
 export async function pluginSkillDirs(harnessPaths) {
   const state = await readPluginState(harnessPaths);
-  const dirs = Object.fromEntries(Object.keys(state).map(h => [h, state[h].plugins
-    .filter(plugin => plugin.enabled && plugin.installPath)
-    .map(plugin => ({ dir: join(plugin.installPath, 'skills'), plugin: plugin.name }))]));
-  // Pi 启动时还会加载 ~/.agents/skills（同名保留先发现的并告警），这里只读展示、不往 Pi 目录再建同名软链
-  if (harnessPaths.pi?.skillsDir && harnessPaths.agentsSkillsDir) {
-    dirs.pi = [{ dir: harnessPaths.agentsSkillsDir, plugin: '~/.agents/skills', shared: true }];
+  const dirs = { errors: {} };
+  for (const [id, { plugins }] of Object.entries(state)) {
+    dirs[id] = [];
+    const kind = harnessKind(harnessPaths, id);
+    for (const plugin of plugins.filter(plugin => plugin.enabled && plugin.installPath && !['project', 'local'].includes(plugin.scope))) {
+      try {
+        const root = resolve(plugin.installPath);
+        const manifests = kind === 'codex' ? ['.codex-plugin/plugin.json', '.claude-plugin/plugin.json'] : kind === 'claude-code' ? ['.claude-plugin/plugin.json'] : ['plugin.json'];
+        let manifest = {};
+        for (const rel of manifests) {
+          let raw;
+          try { raw = await readFile(join(root, rel), 'utf8'); } catch (error) {
+            if (error.code === 'ENOENT') continue;
+            throw new Error(`无法读取插件清单 ${join(root, rel)}（${error.code}）`);
+          }
+          try { manifest = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch { throw new Error(`插件清单 ${join(root, rel)} 的 JSON 格式错误`); }
+          if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error(`插件清单 ${join(root, rel)} 必须是 JSON 对象`);
+          break;
+        }
+        const extra = kind === 'antigravity' || manifest.skills === undefined ? [] : Array.isArray(manifest.skills) ? manifest.skills : [manifest.skills];
+        const entries = [];
+        for (const path of new Set(['./skills', ...extra])) {
+          if (typeof path !== 'string' || !path.trim()) throw new Error('插件 skills 必须是路径或路径数组');
+          const dir = resolve(root, path);
+          const rel = relative(root, dir);
+          if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error(`插件 ${plugin.name} 的 Skills 路径越界`);
+          entries.push({ dir, plugin: plugin.name, boundary: root });
+        }
+        const defaultDir = await stat(join(root, 'skills')).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+        if (kind === 'claude-code' && manifest.skills === undefined && !defaultDir?.isDirectory()) entries.push({ dir: root, plugin: plugin.name, rootOnly: true, boundary: root });
+        dirs[id].push(...entries);
+      } catch (error) {
+        dirs.errors[id] = [dirs.errors[id], error.message].filter(Boolean).join('；');
+      }
+    }
   }
   return dirs;
 }
@@ -114,8 +144,17 @@ export async function listPlugins(harnessPaths) {
     if (!rows.has(id)) rows.set(id, { id, name: plugin.name, marketplace: '', harnesses: {} });
     rows.get(id).harnesses.antigravity = { version: plugin.version, installPath: plugin.installPath };
   }
+  const pi = await readPiPlugins(harnessPaths);
+  for (const plugin of pi.plugins) {
+    const sameName = plugin.type === 'package' && [...rows.keys()].find(key => rows.get(key).name === plugin.name && !rows.get(key).harnesses.pi && !BUILTIN_MARKETPLACES.includes(rows.get(key).marketplace));
+    const id = sameName || `${plugin.name}@pi:${plugin.installPath}`;
+    if (!rows.has(id)) rows.set(id, { id, name: plugin.name, marketplace: '', harnesses: {} });
+    const { name, ...entry } = plugin;
+    rows.get(id).harnesses.pi = entry;
+  }
   const sortBy = key => (a, b) => a[key].localeCompare(b[key]);
   return {
     plugins: [...rows.values()].map(row => ({ ...row, builtin: BUILTIN_MARKETPLACES.includes(row.marketplace) })).sort(sortBy('id')),
+    errors: pi.errors.length ? { pi: pi.errors.join('；') } : {},
   };
 }

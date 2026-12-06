@@ -12,6 +12,8 @@ import { readHarnessClaudeCommand, readHarnessClaudeConfigDir, readHarnessCodexC
 delete process.env.CLAUDE_CONFIG_DIR;
 delete process.env.CODEX_HOME;
 delete process.env.PI_CODING_AGENT_DIR;
+delete process.env.DSH_AGENTS_HOME;
+delete process.env.DSH_BUNDLED_SKILL_DIR;
 
 async function setup(t, prefix, options = {}) {
   const base = await mkdtemp(join(tmpdir(), prefix));
@@ -938,7 +940,7 @@ test('mcp.save 支持直传 configs 写回额外字段/删除 extra 并校验拒
   );
 });
 
-test('Pi 内置端：~/.pi/agent 下的 Skills / MCP / 规则可读写，~/.agents/skills 只读展示，Hooks 与插件不支持', async t => {
+test('Pi 内置端：~/.pi/agent 下的 Skills / MCP / 规则可读写，~/.agents/skills 只读展示，插件可读、Hooks 不可写', async t => {
   const { homeDir, service } = await setup(t, 'ap-pi-');
   const piDir = join(homeDir, '.pi', 'agent');
   await makeSkill(join(homeDir, '.claude', 'skills'), 'notes');
@@ -953,7 +955,8 @@ test('Pi 内置端：~/.pi/agent 下的 Skills / MCP / 规则可读写，~/.agen
   assert.equal(pi.mcpFile, join(piDir, 'mcp.json'));
   assert.equal(pi.instructionsFile, join(piDir, 'AGENTS.md'));
   assert.equal(pi.supportsMcp, true);
-  assert.equal(pi.supportsPlugins, false);
+  assert.equal(pi.supportsPlugins, true);
+  assert.equal(pi.pluginsFile, join(piDir, 'settings.json'));
   assert.equal(pi.hooksFile, undefined);
   assert.deepEqual(state.hooks.pi, []);
   assert.deepEqual(state.mcp.rows.find(r => r.key === 'fs').harnesses.pi.extras, { exposure: 'direct' });

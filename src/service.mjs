@@ -27,6 +27,7 @@ function serializeSkills({ rows, errors }) {
       harnesses: Object.fromEntries(Object.entries(row.harnesses).map(([h, item]) => [h, {
         path: item.path,
         isSymlink: item.isSymlink,
+        isFile: Boolean(item.isFile),
         real: item.real,
         broken: item.broken,
         plugin: item.plugin ?? '',
@@ -44,6 +45,7 @@ export class PackageManagerService {
     const staticClaudeConfigDir = typeof options.claudeConfigDir === 'string' ? options.claudeConfigDir.trim() : '';
     const staticCodexConfigDir = typeof options.codexConfigDir === 'string' ? options.codexConfigDir.trim() : '';
     this.customHarnesses = options.customHarnesses ?? [];
+    this.dshSkillConfigs = options.dshSkillConfigs ?? [];
     this.codexHome = typeof options.codexHome === 'string' ? options.codexHome.trim() : '';
     this.harnessPaths = resolveHarnessPaths({
       homeDir: options.homeDir,
@@ -79,7 +81,8 @@ export class PackageManagerService {
       || '';
     const claude = { ...resolveClaudeCodePaths(this.harnessPaths.home, configDir), command };
     const codex = { ...resolveCodexPaths(this.harnessPaths.home, codexConfigDir), command: codexCommand };
-    const paths = { ...this.harnessPaths, codex, 'claude-code': claude, customHarnessPaths: Object.create(null) };
+    const skillConfigs = typeof this.dshSkillConfigs === 'function' ? this.dshSkillConfigs() : this.dshSkillConfigs;
+    const paths = { ...this.harnessPaths, codex, 'claude-code': claude, dsh: { ...this.harnessPaths.dsh, skillConfigs }, customHarnessPaths: Object.create(null) };
     const entries = typeof this.customHarnesses === 'function' ? this.customHarnesses() : this.customHarnesses;
     const seen = new Set(HARNESS_IDS);
     for (const entry of Array.isArray(entries) ? entries : []) {
@@ -129,8 +132,9 @@ export class PackageManagerService {
         mcpWriteFile: harnessPath(paths, id).mcpFile ?? null,
         instructionsFile: harnessPath(paths, id).instructionsFile,
         supportsMcp: mcpHarnesses(paths).includes(id),
-        // Pi 的 packages / extensions 不是插件市场机制，不纳入插件页
-        supportsPlugins: !['dsh', 'pi'].includes(harnessMeta(paths, id).kind ?? id),
+        // Pi 的资源包与本地扩展只读展示，安装仍由 Pi 管理。
+        supportsPlugins: (harnessMeta(paths, id).kind ?? id) !== 'dsh',
+        pluginsFile: id === 'pi' ? join(paths.pi.configDir, 'settings.json') : undefined,
         hooksFile: hookFiles[id],
         // 各端插件 CLI 的命令名，提示用户手工安装时用哪个命令；Antigravity 固定为 agy
         command: harnessPath(paths, id).command ?? (id === 'antigravity' ? 'agy' : ''),

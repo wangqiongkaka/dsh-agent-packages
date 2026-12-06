@@ -6,9 +6,9 @@
 
 - **本机配置即真相**：不维护清单与锁文件。页面每次读取 5 个内置端（Codex、Claude Code、Antigravity、DSH 原生、Pi）及自定义端的真实目录与配置文件，按名称合并列出 Skills、MCP 与插件；手工安装的条目刷新后即出现，可直接同步到其他端。只有规则片段由本插件存储（`<DSH_HOME>/dsh-agent-packages/instructions/snippets.json`）。
 - **条目 × 端矩阵**：Skills / MCP / 插件 / 规则 4 个视图，每行一个条目、右侧 4 列对齐各端，格子是开关：点亮立即同步，熄灭先行内确认；只有该端操作成功、且重新读取记录确认生效后才翻转。
-- **Skills**：行末「同步到其他端」勾选还没有该 Skill 的端，在其 Skills 目录建软链指向已有内容（优先实体目录）；只加不删，已有的端不覆盖，失效软链会被替换；插件带来的 Skill 不能作同步源。删除由用户在各端手工处理。
+- **Skills**：扫描各端全局目录、共享与插件来源，以 `SKILL.md` 和元数据识别 Skill，支持嵌套目录（DSH 按原生规则只查一级）及 Pi/DSH 根目录平铺 Markdown；空目录不算已安装。Codex 还读 `~/.agents/skills`、`/etc/codex/skills` 和 `.system`，Claude/Codex 插件解析清单的自定义 Skills 路径，Antigravity 兼容旧目录；Pi 读取全局 `settings.json.skills` 与 Git/托管 npm/本地资源包的 `pi.skills` 或默认 `skills/`，尊重显式禁用与筛选。DSH 读取共享目录（支持 `DSH_AGENTS_HOME`）及可读取的宿主文件系统提供者配置中的自定义、内置目录。共享、插件与额外来源只读，不能作为同步源；同步只加不删，普通目录/文件可安全移除至回收目录，软链只删除链接本身。项目级、启动参数和动态注入来源不列；本地发现不保证运行时已加载。
 - **MCP**：读取 Codex `config.toml`、Claude Code `.claude.json`、Antigravity `mcp_config.json`、DSH 原生的两层 `cordis.patch.yml`（`@deepseek-ai/dsh-mcp-client` 条目；新增写入当前 profile 的补丁，编辑改条目所在文件，移除清掉两层的同名条目）；开启某端 = 把已有配置翻译成该端格式写入（环境变量引用 `${KEY}` 与 Codex `env_vars` 互转）；支持手工添加与编辑，写回时保留各端原有的未建模字段（如 `alwaysLoad`）。全部写入局部合并、原子替换。
-- **插件**：参照各端原生流程「先添加市场再安装插件」。Claude Code 用 `plugin marketplace add` / `plugin install|uninstall|update`（经 dsh-harness-provider 配置的 `claudeCommand` 与 `CLAUDE_CONFIG_DIR`），Codex 用 `plugin marketplace add|upgrade` / `plugin add|remove`，Antigravity 内置市场用 `plugin install 名称@市场`、其他市场用本地插件目录安装（agy 会转换 Claude Code 格式）。市场里的插件来自本地 `marketplace.json`，展开即可浏览并安装。所有 CLI 调用带超时、关闭 stdin，避免等待交互。
+- **插件**：只读查看各端的本地安装记录，不调用插件 CLI、不提供安装或卸载。Pi 读取全局 `settings.json` 的资源包与本地扩展，并扫描全局 `extensions/`；支持 Git、托管 npm 和本地包，展开可看类型、安装版本、来源和路径。Ponytail 等资源包并入已有同名行，本地扩展单独列出；缺失文件或损坏配置明确报错，不把“已配置”误报为“已安装”。Pi 配置目录优先取 `PI_CODING_AGENT_DIR`，缺省 `~/.pi/agent`。
 - **规则（AGENTS.md / CLAUDE.md）**：规则由多条片段组成，开关决定写入哪些端，各端文件严格等于开启片段按顺序拼接；只写拼接结果有变化的端，覆盖外部修改前确认；本机文件可原样纳管为片段；旧的「公共 + 私有」内容自动迁移（逐字节一致，旧文件保留）。软链目标原子拆分为独立文件。
 - **不做的事**：不从 GitHub 安装 Skills / MCP、不解析仓库、不调用 AI 分析、不管理 CLI 工具（如 codegraph）的安装升级、不查 Skills / MCP 的远端版本。
 - **DSH 设置管理页**：挂载在「设置 → Skills & MCP」，支持桌面端与窄屏视图。
@@ -20,6 +20,8 @@
 目录优先级为该条目的 `configDir` > 该端 `env` 或进程中的 `CODEX_HOME` / `CLAUDE_CONFIG_DIR` > CLI 默认目录；Claude 包装命令为 reclaude 时保留账号目录探测。不继承内置端的 `codexConfigDir` / `claudeConfigDir` 覆盖值。两个端指向相同目录时，共享同一份本机配置；需要隔离时为各端设置不同的 `configDir`。自定义端从配置移除后，规则片段仍保留其 ID，恢复同 ID 时可继续使用。
 
 ## 开发与热加载
+
+需要 Node.js 22.5+（使用内置 glob 匹配，无新增依赖）。
 
 ```bash
 npm install
