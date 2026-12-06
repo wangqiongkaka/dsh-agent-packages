@@ -859,7 +859,19 @@
   .ap-tab { gap: 4px; padding: 0 1px; }
 }
 
-/* 多端共用一个横向滚动面；滚动条覆盖底边，不留占位或额外分隔线。 */
+/* 表头在横滚容器外原生吸顶，避免 iOS 异步滚动时等待 JS 追帧。 */
+.ap-matrix-sticky-head {
+  position: sticky; top: 0; z-index: 6;
+  border: 1px solid var(--ap-line); border-bottom: 0;
+  border-radius: 12px 12px 0 0; background: var(--ap-bg);
+}
+.ap-matrix-head-scroll {
+  overflow-x: auto; overflow-y: hidden;
+  overscroll-behavior-x: none; scrollbar-width: none;
+  border-radius: 11px 11px 0 0;
+}
+.ap-matrix-head-scroll::-webkit-scrollbar { display: none; }
+/* 滚动条覆盖表体底边，不留占位或额外分隔线。 */
 .ap-matrix-scroll {
   min-width: 0;
   max-width: 100%;
@@ -867,8 +879,8 @@
   overflow-y: hidden;
   /* iOS 边缘回弹会带走 sticky 两侧列；只禁用横向越界。 */
   overscroll-behavior-x: none;
-  border: 1px solid var(--ap-line);
-  border-radius: 12px;
+  border: 1px solid var(--ap-line); border-top: 0;
+  border-radius: 0 0 12px 12px;
   background: var(--ap-bg);
   scrollbar-width: none;
 }
@@ -885,9 +897,9 @@
 .ap-matrix-scroll.is-scrolling + .ap-matrix-scrollbar { opacity: 1; pointer-events: auto; }
 .ap-matrix-scroll:not(.is-overflowing) + .ap-matrix-scrollbar { display: none; }
 .ap-matrix-scroll.can-left .ap-row-main,
-.ap-matrix-scroll.can-left .ap-group-title { border-right-color: color-mix(in srgb, var(--ap-text) 22%, transparent); }
+.ap-matrix-head-scroll.can-left .ap-group-title { border-right-color: color-mix(in srgb, var(--ap-text) 22%, transparent); }
 .ap-matrix-scroll.can-right .ap-pkg-actions,
-.ap-matrix-scroll.can-right .ap-group-end { border-left-color: color-mix(in srgb, var(--ap-text) 22%, transparent); }
+.ap-matrix-head-scroll.can-right .ap-group-end { border-left-color: color-mix(in srgb, var(--ap-text) 22%, transparent); }
 .ap-matrix-scroll:focus-visible { outline: 2px solid var(--ap-accent); outline-offset: 2px; }
 .ap-matrix-frame { position: relative; min-width: 0; max-width: 100%; }
 .ap-matrix-frame:has(.ap-rules-main) { flex: 999 1 520px; }

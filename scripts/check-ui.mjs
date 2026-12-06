@@ -171,6 +171,11 @@ try {
     await page.keyboard.press('Escape');
   };
   const sw = (locator, harness) => locator.getByRole('switch', { name: new RegExp(`^${harness}：`) }).first();
+  const waitForMatrixSync = target => target.waitForFunction(() => {
+    const body = document.querySelector('.ap-matrix-scroll');
+    const head = document.querySelector('.ap-matrix-head-scroll');
+    return !body || !head || Math.abs(body.scrollLeft - head.scrollLeft) < 1;
+  });
 
   await page.goto(url);
   await page.getByRole('tab', { name: /Skills/ }).waitFor();
@@ -930,6 +935,7 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `自定义端 ${width}px 无横向溢出`);
     const scroller = page.locator('.ap-matrix-scroll');
     const checkColumns = async () => {
+      await waitForMatrixSync(page);
       const headers = await page.locator('.ap-col-head .ap-cell').evaluateAll(els => els.map(el => { const r = el.getBoundingClientRect(); return r.x + r.width / 2; }));
       const cells = await row('custom-only').locator('.ap-cell').evaluateAll(els => els.map(el => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }));
       assert.equal(new Set(cells.map(c => c.y)).size, 1, '所有端状态始终同一行');
@@ -951,9 +957,10 @@ try {
         assert.equal(await page.locator('.ap-scroll-bar').count(), 0, '不显示矩阵上方的横移控制栏');
         const scrollbar = page.locator('.ap-matrix-scrollbar');
         const barOpacity = () => scrollbar.evaluate(el => getComputedStyle(el).opacity);
-        await page.waitForFunction(() => !document.querySelector('.ap-matrix-scroll')?.classList.contains('is-scrolling'));
-        await expect.poll(barOpacity, { message: '静止时横向滚动条隐藏' }).toBe('0');
-        assert.equal(await scrollbar.evaluate(el => getComputedStyle(el).pointerEvents), 'none', '隐藏滚动条不遮挡末行');
+        await expect.poll(() => scrollbar.evaluate(el => {
+          const style = getComputedStyle(el);
+          return { opacity: style.opacity, pointerEvents: style.pointerEvents };
+        }), { message: '静止时横向滚动条隐藏且不遮挡末行' }).toEqual({ opacity: '0', pointerEvents: 'none' });
         const idleHeight = (await scroller.boundingBox()).height;
         const headBox = await page.locator('.ap-col-head').boundingBox();
         await page.mouse.move(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
@@ -1005,7 +1012,7 @@ try {
           const positions = await scrolling.evaluate(el => {
             const frame = el.getBoundingClientRect();
             const row = el.querySelector('.ap-pkg-card');
-            const head = el.querySelector('.ap-matrix-group');
+            const head = el.closest('.ap-matrix-frame').querySelector('.ap-matrix-group');
             const fixed = [head.querySelector('.ap-group-title'), head.querySelector('.ap-group-end'), row.querySelector('.ap-row-main'), row.querySelector('.ap-pkg-actions')].filter(Boolean).map(col => {
               const r = col.getBoundingClientRect();
               return { left: r.left, right: r.right, end: col.matches('.ap-group-end, .ap-pkg-actions') };
@@ -1044,6 +1051,7 @@ try {
       const scrolling = page.locator('.ap-matrix-scroll');
       const card = page.locator('.ap-matrix-row:has(> .ap-cells)').first();
       const verify = async () => {
+        await waitForMatrixSync(page);
         const positions = await card.locator(':scope > .ap-cells > .ap-cell').evaluateAll(els => els.map(el => { const r=el.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}; }));
         const headers = await page.locator('.ap-col-head .ap-cell').evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return r.x+r.width/2;}));
         assert.equal(positions.length, total);
@@ -1114,7 +1122,117 @@ try {
     }
   }
 
+  // 长插件列表复现用户截图；使用临时安装记录，不动本机配置。
+  const installedFile = join(claudeDir, 'plugins', 'installed_plugins.json');
+  const installed = JSON.parse(await readFile(installedFile, 'utf8'));
+  for (let i = 1; i <= 16; i++) installed.plugins[`scroll-check-${String(i).padStart(2, '0')}@test-market`] = [{ scope: 'user', version: '1.0.0' }];
+  await writeFile(installedFile, JSON.stringify(installed));
+
+  const checkStickyHeaders = async (target, engine) => {
+    await target.getByRole('tab', { name: /插件/ }).click();
+    await target.getByRole('button', { name: '刷新', exact: true }).click();
+    await target.getByRole('button', { name: 'scroll-check-16', exact: true }).waitFor();
+    const readPosition = () => target.locator('.ap-matrix-scroll').evaluate(el => {
+      const frame = el.closest('.ap-matrix-frame');
+      const head = frame.querySelector('.ap-matrix-group');
+      const rect = head.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      const host = document.getElementById('sticky-scroll-host');
+      const top = host ? host.getBoundingClientRect().top + host.clientTop : 0;
+      const cells = node => [...node.querySelectorAll(':scope > .ap-cells > .ap-cell')].map(cell => cell.getBoundingClientRect().x);
+      const hit = document.elementFromPoint(box.left + el.clientWidth / 2, rect.top + rect.height / 2);
+      return { top, y: rect.top, bottom: rect.bottom, matrixBottom: frame.getBoundingClientRect().bottom, columnsMatch: cells(head).every((x, i) => Math.abs(x - cells(el.querySelector('.ap-matrix-row:has(> .ap-cells)'))[i]) < 1), covers: head.contains(hit) };
+    });
+    const settle = () => target.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    for (const total of [5, 6, 10]) {
+      await target.locator('.ap-paths-btn').click();
+      await target.getByLabel('全部', { exact: true }).check();
+      const choices = target.getByRole('checkbox', { name: /^对比 / });
+      for (let i = 9; i >= total; i--) await choices.nth(i).uncheck();
+      await target.keyboard.press('Escape');
+      for (const width of [1360, 585, 390, 320]) {
+        await target.setViewportSize({ width, height: 800 });
+        const tabs = total === 6 && width === 390 ? [/插件/, /Skills/, /MCP/, /规则/] : [/插件/];
+        for (const tab of tabs) {
+          await target.getByRole('tab', { name: tab }).click();
+          for (const nested of [false, true]) {
+            const immediate = await target.evaluate(nested => {
+              window.scrollTo(0, 0);
+              document.body.style.paddingBottom = '110vh';
+              if (nested) {
+                const host = document.createElement('div');
+                host.id = 'sticky-scroll-host';
+                host.style.cssText = 'height:560px;overflow:auto;margin-top:48px;border:1px solid #555';
+                const app = document.getElementById('app');
+                app.before(host);
+                host.append(app);
+                app.style.paddingBottom = '110vh';
+              }
+              const frame = document.querySelector('.ap-matrix-frame');
+              const head = frame.querySelector('.ap-matrix-group');
+              const distance = Math.min(100, (frame.clientHeight - head.offsetHeight) / 2);
+              const host = document.getElementById('sticky-scroll-host');
+              if (host) host.scrollTop = frame.getBoundingClientRect().top - host.getBoundingClientRect().top - host.clientTop + 1 + distance;
+              else window.scrollTo(0, frame.getBoundingClientRect().top + 1 + distance);
+              return { y: head.getBoundingClientRect().top, top: host ? host.getBoundingClientRect().top + host.clientTop : 0 };
+            }, nested);
+            assert.ok(Math.abs(immediate.y - immediate.top) <= 1, `${engine} 滚动当下即贴顶，不能等待 JavaScript 补位：${JSON.stringify(immediate)}`);
+            const moving = await target.evaluate(() => {
+              const host = document.getElementById('sticky-scroll-host');
+              const head = document.querySelector('.ap-matrix-frame .ap-matrix-group');
+              const positions = [];
+              for (const delta of [8, 12, -5, -15, 20, -20]) {
+                if (host) host.scrollTop += delta;
+                else window.scrollBy(0, delta);
+                positions.push(Math.abs(head.getBoundingClientRect().top - (host ? host.getBoundingClientRect().top + host.clientTop : 0)));
+              }
+              return positions;
+            });
+            assert.ok(moving.every(offset => offset <= 1), '主线程连续滚动时保持原生吸顶，无需等待 scroll 事件或动画帧');
+            await settle();
+            const position = await readPosition();
+            assert.ok(Math.abs(position.y - position.top) <= 1, `${engine} ${total} 端 ${width}px ${nested ? '弹窗' : '整页'}表头吸顶：${JSON.stringify(position)}`);
+            for (const fraction of [0, 0.5, 1]) {
+              await target.locator('.ap-matrix-scroll').evaluate((el, fraction) => { el.scrollLeft = (el.scrollWidth - el.clientWidth) * fraction; }, fraction);
+              await settle();
+              const pinned = await readPosition();
+              assert.ok(Math.abs(pinned.y - pinned.top) <= 1 && pinned.columnsMatch && pinned.covers, '吸顶后横滑仍对齐，表头盖住数据行且没有副本');
+            }
+            await target.locator('.ap-matrix-head-scroll').evaluate(el => { el.scrollLeft = 0; });
+            await waitForMatrixSync(target);
+            await settle();
+            const aligned = await readPosition();
+            assert.ok(aligned.columnsMatch && aligned.covers, '表头横滑可反向带动表体，仍保持固定列与对齐');
+            assert.equal(await target.locator('.ap-matrix-sticky-head').count(), 1, '只渲染一个原生吸顶表头');
+            if (total === 6 && width === 390 && nested && tab.source === '插件') await target.screenshot({ path: `artifacts/packages-sticky-modal-${engine}-390.png` });
+            if (total === 6 && width === 1360 && !nested && engine === 'chromium') await target.screenshot({ path: 'artifacts/packages-sticky-plugins-desktop.png' });
+            await target.evaluate(() => {
+              const frame = document.querySelector('.ap-matrix-frame');
+              const head = frame.querySelector('.ap-matrix-group');
+              const host = document.getElementById('sticky-scroll-host');
+              const distance = frame.clientHeight - head.offsetHeight + 20;
+              if (host) host.scrollTop += frame.getBoundingClientRect().top - host.getBoundingClientRect().top - host.clientTop + 1 + distance;
+              else window.scrollBy(0, frame.getBoundingClientRect().top + 1 + distance);
+            });
+            await settle();
+            const end = await readPosition();
+            assert.ok(end.y < end.top - 5 && end.bottom <= end.matrixBottom + 1, '列表底部推走表头，不遮住后续内容');
+            await target.evaluate(() => {
+              const host = document.getElementById('sticky-scroll-host');
+              const app = document.getElementById('app');
+              if (host) { host.before(app); host.remove(); app.style.removeProperty('padding-bottom'); }
+              document.body.style.paddingBottom = '24px';
+              window.scrollTo(0, 0);
+            });
+            await settle();
+          }
+        }
+      }
+    }
+  };
+
   await checkMobilePinnedColumns(page, 'chromium');
+  await checkStickyHeaders(page, 'chromium');
   const mobileBrowser = await webkit.launch({ headless: true });
   try {
     const mobilePage = await mobileBrowser.newPage({ viewport: { width: 390, height: 1000 }, isMobile: true, hasTouch: true, locale: 'zh-CN', colorScheme: 'dark' });
@@ -1124,6 +1242,7 @@ try {
     await mobilePage.getByLabel('全部', { exact: true }).check();
     await mobilePage.keyboard.press('Escape');
     await checkMobilePinnedColumns(mobilePage, 'webkit');
+    await checkStickyHeaders(mobilePage, 'webkit');
   } finally {
     await mobileBrowser.close();
   }

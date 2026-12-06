@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Children, useEffect, useRef, useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { HARNESS_IDS, HARNESS_META } from './client-harnesses.mjs';
 
@@ -49,8 +49,9 @@ export function Glyph({ status }) {
   );
 }
 
-// 多端共享一个滚动面，表头与所有行保持同一列宽与滚动位置；溢出时支持表头/Shift 滚轮横移，滚动条只在滚动时显示。
+// 原生吸顶表头放在表体横滚容器外，两者保持同一列宽与横向位置。
 function ScrollableMatrix({ harnesses, className, children }) {
+  const headerRef = useRef(null);
   const scrollerRef = useRef(null);
   const scrollbarRef = useRef(null);
   const [nav, setNav] = useState({ overflow: false, left: false, right: false });
@@ -58,8 +59,10 @@ function ScrollableMatrix({ harnesses, className, children }) {
 
   useEffect(() => {
     const el = scrollerRef.current;
-    if (!el) return;
+    const head = headerRef.current;
+    if (!el || !head) return;
     const sync = () => {
+      if (head.scrollLeft !== el.scrollLeft) head.scrollLeft = el.scrollLeft;
       const bar = scrollbarRef.current;
       if (bar) {
         bar.firstElementChild.style.width = `${el.scrollWidth}px`;
@@ -79,11 +82,18 @@ function ScrollableMatrix({ harnesses, className, children }) {
       clearTimeout(hideTimer);
       hideTimer = setTimeout(() => setScrolling(false), 800);
     };
+    const onHeadScroll = () => {
+      if (el.scrollLeft === head.scrollLeft) return;
+      el.scrollLeft = head.scrollLeft;
+      onScroll();
+    };
     sync();
     el.addEventListener('scroll', onScroll, { passive: true });
+    head.addEventListener('scroll', onHeadScroll, { passive: true });
     window.addEventListener('resize', sync);
     const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(sync) : null;
     ro?.observe(el);
+    ro?.observe(head);
     if (el.firstElementChild) ro?.observe(el.firstElementChild);
 
     // 纯鼠标交互：指针悬停首行表头或按住 Shift 时，把纵向滚轮转为横向滚动；表头到边后放行正常上下滚动
@@ -100,11 +110,14 @@ function ScrollableMatrix({ harnesses, className, children }) {
       sync();
     };
     el.addEventListener('wheel', onWheel, { passive: false });
+    head.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       clearTimeout(hideTimer);
       el.removeEventListener('scroll', onScroll);
+      head.removeEventListener('scroll', onHeadScroll);
       window.removeEventListener('resize', sync);
       el.removeEventListener('wheel', onWheel);
+      head.removeEventListener('wheel', onWheel);
       ro?.disconnect();
     };
   }, [harnesses.length]);
@@ -117,10 +130,18 @@ function ScrollableMatrix({ harnesses, className, children }) {
     scrolling && 'is-scrolling',
   ].filter(Boolean).join(' ');
 
+  const [header, ...rows] = Children.toArray(children);
+  const matrixClass = `${className} ap-matrix-many`;
+  const matrixStyle = { '--ap-harness-count': harnesses.length };
   return (
     <div className="ap-matrix-frame">
+      <div className="ap-matrix-sticky-head">
+        <div ref={headerRef} className={`ap-matrix-head-scroll${nav.left ? ' can-left' : ''}${nav.right ? ' can-right' : ''}`}>
+          <div className={matrixClass} style={matrixStyle}>{header}</div>
+        </div>
+      </div>
       <div ref={scrollerRef} className={scrollClass} role="region" aria-label="各端对比，可横向滚动（悬停表头或按住 Shift 滚轮横移）" tabIndex={0}>
-        <div className={`${className} ap-matrix-many`} style={{ '--ap-harness-count': harnesses.length }}>{children}</div>
+        <div className={matrixClass} style={matrixStyle}>{rows}</div>
       </div>
       {/* 独立原生滚动条覆盖底边，保留拖动能力但不占列表高度。 */}
       <div ref={scrollbarRef} className="ap-matrix-scrollbar" aria-hidden="true" tabIndex={-1} onScroll={e => { scrollerRef.current.scrollLeft = e.currentTarget.scrollLeft; }}>
