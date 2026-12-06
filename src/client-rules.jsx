@@ -14,7 +14,6 @@ export function instructionStatusLabel(status) {
   }
 }
 
-const fileGlyph = status => (status === 'synced' ? 'installed' : status === 'error' ? 'failed' : status === 'empty' ? 'none' : 'not-installed');
 // 读取失败时的处理建议：文件不在了（或是失效软链）就刷新，其余重试
 const refreshFixes = message => /不存在|失效软链/.test(message);
 
@@ -53,15 +52,6 @@ export function RulesView({ ctx, drafts, setDrafts }) {
       : item));
     if (on) return save(next, `rule:${snippet.id}:${harness}`);
     ask(`rule:${snippet.id}`, `将从 ${files[harness].label} 的 ${files[harness].fileName} 移除片段「${snippet.title}」并立即写入；该端没有其他开启的片段时文件保持原样。`, '确认移除', () => save(next, `rule:${snippet.id}:${harness}`));
-  };
-
-  const move = (snippet, offset) => {
-    const index = snippets.findIndex(item => item.id === snippet.id);
-    const target = index + offset;
-    if (target < 0 || target >= snippets.length) return;
-    const next = [...snippets];
-    [next[index], next[target]] = [next[target], next[index]];
-    save(next, `rule-move:${snippet.id}`);
   };
 
   const remove = snippet => ask(
@@ -162,7 +152,7 @@ export function RulesView({ ctx, drafts, setDrafts }) {
         </MatrixGroup>
         {drafts.__new__ && <div className="ap-matrix-row ap-rule-new">{editor('__new__', null)}</div>}
         {!snippets.length && !drafts.__new__ && <p className="ap-matrix-empty">还没有规则片段。新建一个，或把本机现有的指令文件纳管为片段。</p>}
-        {snippets.map((snippet, index) => {
+        {snippets.map(snippet => {
           const open = Boolean(expanded[`rule:${snippet.id}`]) || Boolean(drafts[snippet.id]);
           const lines = snippet.content.trim() ? snippet.content.trimEnd().split('\n').length : 0;
           return (
@@ -188,8 +178,6 @@ export function RulesView({ ctx, drafts, setDrafts }) {
                 }))}
               />
               <div className="ap-pkg-actions ap-rule-actions">
-                <IconButton icon="up" label={`上移 ${snippet.title}`} disabled={busy || index === 0} onClick={() => move(snippet, -1)} />
-                <IconButton icon="down" label={`下移 ${snippet.title}`} disabled={busy || index === snippets.length - 1} onClick={() => move(snippet, 1)} />
                 <IconButton icon="trash" label={`删除 ${snippet.title}`} className="is-danger" disabled={busy} onClick={() => remove(snippet)} />
               </div>
               {confirmFor(`rule:${snippet.id}`)}
@@ -197,39 +185,6 @@ export function RulesView({ ctx, drafts, setDrafts }) {
             </article>
           );
         })}
-
-        <div className="ap-matrix-row ap-file-row">
-          <div className="ap-row-main"><span className="ap-help">写入状态</span></div>
-          <MatrixCells
-            ariaLabel="各端文件状态"
-            cells={HARNESS_IDS.map(h => {
-              const failedNow = writeFailed.includes(h);
-              return {
-                harnessId: h,
-                status: failedNow ? 'failed' : fileGlyph(files[h].status),
-                caption: failedNow ? '写入失败' : instructionStatusLabel(files[h].status),
-                label: `${files[h].label} ${files[h].fileName}：${failedNow ? '写入失败' : instructionStatusLabel(files[h].status)}${files[h].isSymlink ? '（软链，写入时拆分为独立文件）' : ''}`,
-              };
-            })}
-          />
-          <div className="ap-pkg-actions ap-file-actions" aria-hidden={!(pending.length || writeFailed.length) || undefined}>
-            {pending.length > 0 && (
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => ask('rules-files', `将按片段重写 ${pending.map(h => `${files[h].label} 的 ${files[h].fileName}`).join('、')}，覆盖其中的外部修改。`, '确认同步', () => sync(pending))}
-              >
-                {pendingKey === 'rules.sync' ? '同步中…' : `同步 ${pending.length} 端`}
-              </Button>
-            )}
-            {writeFailed.length > 0 && (
-              <Button variant="primary" disabled={busy} onClick={() => sync(writeFailed)}>
-                {pendingKey === 'rules.sync' ? '重试中…' : `重试写入 ${writeFailed.map(h => HARNESS_SHORT[h]).join('、')}`}
-              </Button>
-            )}
-          </div>
-          {confirmFor('rules-files')}
-        </div>
 
         {adoptable.length > 0 && (
           <MatrixGroup title="本机文件未纳管" count={adoptable.length}>
@@ -299,6 +254,25 @@ export function RulesView({ ctx, drafts, setDrafts }) {
         <code className="ap-instr-path" title="目标文件">
           {activeFile.targetFile}{activeFile.isSymlink ? `（当前是指向 ${activeFile.symlinkTarget} 的软链，写入时拆分为独立文件）` : ''}
         </code>
+        {(pending.length > 0 || writeFailed.length > 0) && (
+          <div className="ap-actions ap-rule-write-actions">
+            {pending.length > 0 && (
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => ask('rules-files', `将按片段重写 ${pending.map(h => `${files[h].label} 的 ${files[h].fileName}`).join('、')}，覆盖其中的外部修改。`, '确认同步', () => sync(pending))}
+              >
+                {pendingKey === 'rules.sync' ? '同步中…' : `同步 ${pending.length} 端`}
+              </Button>
+            )}
+            {writeFailed.length > 0 && (
+              <Button variant="primary" disabled={busy} onClick={() => sync(writeFailed)}>
+                {pendingKey === 'rules.sync' ? '重试中…' : `重试写入 ${writeFailed.map(h => HARNESS_SHORT[h]).join('、')}`}
+              </Button>
+            )}
+          </div>
+        )}
+        {confirmFor('rules-files')}
         {activeFailure && (
           <div className="ap-warnbox is-bad" role="alert">
             <p>{activeFailure.detail}。片段已保存，文件保持原样。</p>

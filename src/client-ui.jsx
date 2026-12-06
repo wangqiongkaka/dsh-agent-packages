@@ -52,6 +52,7 @@ export function Glyph({ status }) {
 // 多端共享一个滚动面，表头与所有行保持同一列宽与滚动位置；溢出时支持表头/Shift 滚轮横移，滚动条只在滚动时显示。
 function ScrollableMatrix({ harnesses, className, children }) {
   const scrollerRef = useRef(null);
+  const scrollbarRef = useRef(null);
   const [nav, setNav] = useState({ overflow: false, left: false, right: false });
   const [scrolling, setScrolling] = useState(false);
 
@@ -59,6 +60,11 @@ function ScrollableMatrix({ harnesses, className, children }) {
     const el = scrollerRef.current;
     if (!el) return;
     const sync = () => {
+      const bar = scrollbarRef.current;
+      if (bar) {
+        bar.firstElementChild.style.width = `${el.scrollWidth}px`;
+        bar.scrollLeft = el.scrollLeft;
+      }
       const max = el.scrollWidth - el.clientWidth;
       const overflow = max > 2;
       const left = overflow && el.scrollLeft > 2;
@@ -115,6 +121,10 @@ function ScrollableMatrix({ harnesses, className, children }) {
     <div className="ap-matrix-frame">
       <div ref={scrollerRef} className={scrollClass} role="region" aria-label="各端对比，可横向滚动（悬停表头或按住 Shift 滚轮横移）" tabIndex={0}>
         <div className={`${className} ap-matrix-many`} style={{ '--ap-harness-count': harnesses.length }}>{children}</div>
+      </div>
+      {/* 独立原生滚动条覆盖底边，保留拖动能力但不占列表高度。 */}
+      <div ref={scrollbarRef} className="ap-matrix-scrollbar" aria-hidden="true" tabIndex={-1} onScroll={e => { scrollerRef.current.scrollLeft = e.currentTarget.scrollLeft; }}>
+        <div />
       </div>
     </div>
   );
@@ -218,8 +228,6 @@ export function ToggleCells({ cells, ariaLabel, disabled }) {
 
 const ICONS = {
   edit: 'M10.5 3l2.5 2.5L6 12.5H3.5V10z',
-  up: 'M8 13V3M4 7l4-4 4 4',
-  down: 'M8 3v10M4 9l4 4 4-4',
   trash: 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5',
   close: 'M4 4l8 8M12 4l-8 8',
   copy: 'M5.5 5.5h7v7h-7zM3.5 10.5v-7h7',
