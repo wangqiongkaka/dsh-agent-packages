@@ -49,6 +49,11 @@ export function renderMcpConfigForHarness(harnessId, mcpSpec, vars = {}) {
     if (!command) throw new Error('stdio 类型 MCP 必须指定 command');
     const args = (Array.isArray(mcpSpec.args) ? mcpSpec.args : []).map(arg => interpolateTemplate(arg, vars));
 
+    if (harnessId === 'opencode') {
+      const environment = Object.fromEntries(envRefs.map(name => [name, `{env:${name}}`]));
+      for (const [key, value] of Object.entries(env)) environment[key] = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, '{env:$1}');
+      return { warnings, config: { type: 'local', command: [command, ...args], ...(Object.keys(environment).length ? { environment } : {}), ...override } };
+    }
     if (harnessId === 'codex') {
       return {
         warnings,
@@ -116,6 +121,10 @@ export function renderMcpConfigForHarness(harnessId, mcpSpec, vars = {}) {
   const url = interpolateTemplate(mcpSpec.url, vars).trim();
   if (!url) throw new Error('http 类型 MCP 必须指定 url');
 
+  if (harnessId === 'opencode') {
+    const converted = Object.fromEntries(Object.entries(headers).map(([key, value]) => [key, value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, '{env:$1}')]));
+    return { warnings, config: { type: 'remote', url, ...(Object.keys(converted).length ? { headers: converted } : {}), ...override } };
+  }
   if (harnessId === 'codex') {
     return {
       warnings,
@@ -166,7 +175,7 @@ export function renderMcpConfigForHarness(harnessId, mcpSpec, vars = {}) {
 }
 
 // 写回某端时保留该端原有的未建模字段（如 alwaysLoad）
-export const MODELED_KEYS = ['command', 'args', 'env', 'env_vars', 'url', 'headers', 'http_headers'];
+export const MODELED_KEYS = ['command', 'args', 'env', 'environment', 'env_vars', 'url', 'headers', 'http_headers'];
 
 export function extractMcpExtras(raw) {
   return Object.fromEntries(
@@ -183,24 +192,25 @@ export function renderMcpForHarness(harnessId, spec, existingRaw) {
 export function specFromRaw(raw = {}) {
   const env = {};
   const envRefs = Array.isArray(raw.env_vars) ? raw.env_vars.map(String) : [];
-  if (isPlainObject(raw.env)) {
-    for (const [key, value] of Object.entries(raw.env)) {
-      const ref = /^(?:\$\{([A-Za-z_][A-Za-z0-9_]*)\}|!!js process\.env\.([A-Za-z_][A-Za-z0-9_]*)(?: \?\? '')?)$/.exec(String(value));
-      if (ref && (ref[1] ?? ref[2]) === key) envRefs.push(key);
-      else if (typeof value === 'string') env[key] = value;
+  const rawEnv = raw.environment ?? raw.env;
+  if (isPlainObject(rawEnv)) {
+    for (const [key, value] of Object.entries(rawEnv)) {
+      const ref = /^(?:\$\{([A-Za-z_][A-Za-z0-9_]*)\}|!!js process\.env\.([A-Za-z_][A-Za-z0-9_]*)(?: \?\? '')?|\{env:([A-Za-z_][A-Za-z0-9_]*)\})$/.exec(String(value));
+      if (ref && (ref[1] ?? ref[2] ?? ref[3]) === key) envRefs.push(key);
+      else if (typeof value === 'string') env[key] = raw.environment ? value.replace(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, '${$1}') : value;
     }
   }
   const headers = {};
   for (const source of [raw.headers, raw.http_headers]) {
     if (!isPlainObject(source)) continue;
     for (const [key, value] of Object.entries(source)) {
-      if (value !== undefined && value !== null && typeof value !== 'object') headers[key] = String(value);
+      if (value !== undefined && value !== null && typeof value !== 'object') headers[key] = ['local', 'remote'].includes(raw.type) ? String(value).replace(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, '${$1}') : String(value);
     }
   }
   return {
     transport: raw.url ? 'http' : 'stdio',
-    command: typeof raw.command === 'string' ? raw.command : '',
-    args: Array.isArray(raw.args) ? raw.args.map(String) : [],
+    command: Array.isArray(raw.command) ? raw.command[0] ?? '' : typeof raw.command === 'string' ? raw.command : '',
+    args: Array.isArray(raw.command) ? raw.command.slice(1).map(String) : Array.isArray(raw.args) ? raw.args.map(String) : [],
     url: typeof raw.url === 'string' ? raw.url : '',
     env,
     envRefs: [...new Set(envRefs)].sort(),
@@ -600,6 +610,17 @@ function assertStringRecord(value, fieldName) {
 export function validateDirectMcpConfig(kind, key, rawConfig) {
   if (!isPlainObject(rawConfig)) throw new Error('配置必须是对象');
   const clean = assertSafePlainTree(rawConfig, { checkDshJs: kind === 'dsh' });
+  if (kind === 'opencode') {
+    if (!['local', 'remote'].includes(clean.type)) throw new Error('OpenCode type 必须为 local 或 remote');
+    if (['args', 'env', 'env_vars', 'http_headers'].some(key => key in clean)) throw new Error('OpenCode 使用 command 数组、environment 与 headers');
+    if (clean.type === 'local') {
+      if (!Array.isArray(clean.command) || !clean.command.length || clean.command.some(value => typeof value !== 'string') || !clean.command[0].trim() || 'url' in clean) throw new Error('OpenCode local 必须指定非空 command 字符串数组，且不能包含 url');
+      if ('environment' in clean) assertStringRecord(clean.environment, 'environment');
+    } else if (typeof clean.url !== 'string' || !/^https?:\/\//.test(clean.url) || 'command' in clean) throw new Error('OpenCode remote 必须指定 HTTP(S) url，且不能包含 command');
+    if ('headers' in clean) assertStringRecord(clean.headers, 'headers');
+    for (const field of ['enabled', 'disabled']) if (field in clean && typeof clean[field] !== 'boolean') throw new Error(`${field} 必须为布尔值`);
+    return clean;
+  }
   if (kind === 'dsh') {
     if ('serverName' in clean && clean.serverName !== key) {
       throw new Error(`不能修改 serverName（应保持为「${key}」）`);

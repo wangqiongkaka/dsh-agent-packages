@@ -204,7 +204,7 @@ export class InstructionsStore {
       const { shared, privateByHarness } = await this.readAll();
       const snippets = [];
       // 旧格式只覆盖最初四端，后来加入的 Pi 不自动接收旧内容
-      const legacyIds = HARNESS_IDS.filter(id => id !== 'pi');
+      const legacyIds = HARNESS_IDS.filter(id => !['pi', 'opencode'].includes(id));
       if (shared.trim()) snippets.push({ id: 'shared', title: '公共内容', content: shared, harnesses: legacyIds });
       for (const harnessId of legacyIds) {
         if (privateByHarness[harnessId].trim()) {

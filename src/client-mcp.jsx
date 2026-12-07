@@ -407,7 +407,9 @@ export function McpView({ ctx, form, setForm }) {
     const exec = () => run({ type: 'mcp.remove', key: row.key, harness }, `mcp:${row.key}:${harness}`);
     ask(`mcp:${row.key}`, harness === 'dsh'
       ? `将从 DSH 原生的补丁文件移除「${row.key}」（全局与 profile 两层里的同名条目都会删除），其他配置不受影响。`
-      : `将从 ${harnessLabel(harness)} 的 MCP 配置移除「${row.key}」，其他条目不受影响。`, '确认移除', exec);
+      : harnessKind(harness) === 'opencode'
+        ? `将从 ${harnessLabel(harness)} 的所有用户配置文件移除「${row.key}」的同名条目，其他配置不受影响。`
+        : `将从 ${harnessLabel(harness)} 的 MCP 配置移除「${row.key}」，其他条目不受影响。`, '确认移除', exec);
   };
 
   const openEdit = row => {

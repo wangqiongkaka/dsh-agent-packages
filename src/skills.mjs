@@ -4,10 +4,11 @@ import { parseDocument } from 'yaml';
 import { harnessPath, harnessIds, harnessKind, harnessMeta, skillOriginLabel } from './shared.mjs';
 import { filterPiSkills, readPiSkillSources } from './pi-plugins.mjs';
 import { dshSkillSources } from './dsh-skills.mjs';
+import { openCodeSkillSources } from './opencode.mjs';
 
 const safeName = name => typeof name === 'string' && name && !/[\\/\0]/.test(name) && name !== '.' && name !== '..';
 
-async function scanSkillsDir({ dir, rootOnly = false, skipSystem = false, boundary, required = false }, kind, errors) {
+async function scanSkillsDir({ dir, rootOnly = false, skipSystem = false, boundary, required = false, maxDepth = Infinity }, kind, errors) {
   const items = [];
   const seen = new Set();
   const add = async (path, filePath, real, isSymlink, inherited, isFile = false, broken = false) => {
@@ -24,7 +25,7 @@ async function scanSkillsDir({ dir, rootOnly = false, skipSystem = false, bounda
           metadata = doc.toJS({ maxAliasCount: 50 }) ?? {};
         } catch { throw new Error(`Skill ${filePath} 的 frontmatter 格式错误`); }
       }
-      if (isFile && (typeof metadata.description !== 'string' || !metadata.description.trim())) return;
+      if (isFile && kind !== 'opencode' && (typeof metadata.description !== 'string' || !metadata.description.trim())) return;
       if (typeof metadata.name === 'string' && metadata.name.trim()) name = metadata.name.trim();
     }
     if (!safeName(name)) throw new Error(`Skill ${filePath} 的名称不合法`);
@@ -33,7 +34,7 @@ async function scanSkillsDir({ dir, rootOnly = false, skipSystem = false, bounda
       ...(inherited ? { plugin: inherited, shared: true } : {}),
     });
   };
-  const visit = async (path, root = false, inherited = '', allowFile = root) => {
+  const visit = async (path, root = false, inherited = '', allowFile = root, depth = 0) => {
     try {
       let file;
       try { file = await lstat(path); } catch (error) { if (error.code === 'ENOENT' && root && !required) return; throw error; }
@@ -52,7 +53,7 @@ async function scanSkillsDir({ dir, rootOnly = false, skipSystem = false, bounda
       }
       if (isSymlink) file = await stat(path);
       if (file.isFile()) {
-        if (['pi', 'dsh'].includes(kind) && allowFile && path.endsWith('.md')) {
+        if (['pi', 'dsh', 'opencode'].includes(kind) && allowFile && path.endsWith('.md')) {
           if (kind === 'pi' && basename(path) === 'SKILL.md') await add(dirname(path), path, await realpath(dirname(path)), false, inherited || dirname(path));
           else await add(path, path, real, isSymlink, inherited, true);
         }
@@ -66,13 +67,13 @@ async function scanSkillsDir({ dir, rootOnly = false, skipSystem = false, bounda
         await add(path, skillFile, real, isSymlink, inherited || (root ? path : ''));
         return;
       }
-      if (rootOnly || (kind === 'dsh' && !root)) return;
+      if (rootOnly || (kind === 'dsh' && !root) || depth >= maxDepth) return;
       // 目录软链可以是资源集合；其子项只读，不能穿过祖先软链删除包内文件。
       const origin = inherited || (isSymlink ? path : '');
       for (const entry of (await readdir(path, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
         if ((entry.name.startsWith('.') && kind !== 'dsh') || entry.name === 'node_modules' || (skipSystem && root && entry.name === '.system')) continue;
-        if (entry.isDirectory() || entry.isSymbolicLink() || (['pi', 'dsh'].includes(kind) && root && entry.isFile() && entry.name.endsWith('.md'))) {
-          await visit(join(path, entry.name), false, origin, root);
+        if (entry.isDirectory() || entry.isSymbolicLink() || (['pi', 'dsh', 'opencode'].includes(kind) && root && entry.isFile() && entry.name.endsWith('.md'))) {
+          await visit(join(path, entry.name), false, origin, root, depth + 1);
         }
       }
     } catch (error) { errors.push(error.message); }
@@ -90,7 +91,11 @@ export async function listSkills(harnessPaths, pluginDirs = {}) {
     const kind = harnessKind(harnessPaths, harnessId);
     let sources = [{ dir: harness.skillsDir }];
     const messages = errors[harnessId] ? [errors[harnessId]] : [];
-    if (kind === 'pi') {
+    if (kind === 'opencode') {
+      const opencode = await openCodeSkillSources(harnessPaths);
+      sources = opencode.sources;
+      messages.push(...opencode.errors);
+    } else if (kind === 'pi') {
       const pi = await readPiSkillSources(harnessPaths);
       sources = pi.sources;
       messages.push(...pi.errors);
@@ -111,7 +116,7 @@ export async function listSkills(harnessPaths, pluginDirs = {}) {
         if (source.plugin) Object.assign(item, { plugin: source.plugin, shared: Boolean(source.shared) });
         if (!rows.has(item.name)) rows.set(item.name, { name: item.name, harnesses: {} });
         const row = rows.get(item.name);
-        if (!row.harnesses[harnessId] || (row.harnesses[harnessId].broken && !item.broken)) row.harnesses[harnessId] = item;
+        if (!row.harnesses[harnessId] || source.override || (row.harnesses[harnessId].broken && !item.broken)) row.harnesses[harnessId] = item;
       }
     }
     if (messages.length) errors[harnessId] = [...new Set(messages)].join('；');
@@ -234,7 +239,7 @@ export async function removeSkill({ harnessPaths, pluginDirs = {}, name, harness
 
   const self = await realpath(dest);
   if (self !== entry.real) throw new Error(`${dest} 已变更，请刷新后重试`);
-  const dependents = harnessIds(harnessPaths).filter(h => h !== harness && rows.some(item => item.harnesses[h]?.real === self));
+  const dependents = harnessIds(harnessPaths).filter(h => h !== harness && rows.some(item => item.harnesses[h]?.real === self && item.harnesses[h].path !== dest));
   if (dependents.length) {
     throw new Error(`${dependents.map(h => harnessMeta(harnessPaths, h).label).join('、')} 的软链指向这个目录，请先移除这些端再删除 ${label}`);
   }

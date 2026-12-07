@@ -1,10 +1,10 @@
 # dsh-agent-packages
 
-面向 DeepSeek Harness（DSH）的多 Harness 统一管理插件：在 Codex、Claude Code、Antigravity、DSH 原生之间查看并同步 Skills、MCP、插件与规则（全局指令）。
+面向 DeepSeek Harness（DSH）的多 Harness 统一管理插件：自动读取 dsh-harness-provider 的端目录，在 Codex、Claude Code、Antigravity、DSH 原生、Pi、OpenCode 和自定义端之间管理 Skills、MCP、插件与规则。
 
 ## 核心能力
 
-- **本机配置即真相**：不维护清单与锁文件。页面每次读取 5 个内置端（Codex、Claude Code、Antigravity、DSH 原生、Pi）及自定义端的真实目录与配置文件，按名称合并列出 Skills、MCP 与插件；手工安装的条目刷新后即出现，可直接同步到其他端。只有规则片段由本插件存储（`<DSH_HOME>/dsh-agent-packages/instructions/snippets.json`）。
+- **本机配置即真相**：不维护清单与锁文件。页面每次按 provider 的目录读取各端的真实目录与配置文件，按名称合并列出 Skills、MCP 与插件；手工安装的条目刷新后即出现，可直接同步到其他端。只有规则片段由本插件存储（`<DSH_HOME>/dsh-agent-packages/instructions/snippets.json`）。
 - **条目 × 端矩阵**：Skills / MCP / 插件 / 规则 4 个视图，每行一个条目、右侧 4 列对齐各端，格子是开关：点亮立即同步，熄灭先行内确认；只有该端操作成功、且重新读取记录确认生效后才翻转。
 - **Skills**：扫描各端全局目录、共享与插件来源，以 `SKILL.md` 和元数据识别 Skill，支持嵌套目录（DSH 按原生规则只查一级）及 Pi/DSH 根目录平铺 Markdown；空目录不算已安装。Codex 还读 `~/.agents/skills`、`/etc/codex/skills` 和 `.system`，Claude/Codex 插件解析清单的自定义 Skills 路径，Antigravity 兼容旧目录；Pi 读取全局 `settings.json.skills` 与 Git/托管 npm/本地资源包的 `pi.skills` 或默认 `skills/`，尊重显式禁用与筛选。DSH 读取共享目录（支持 `DSH_AGENTS_HOME`）及可读取的宿主文件系统提供者配置中的自定义、内置目录。共享、插件与额外来源只读，不能作为同步源；同步只加不删，普通目录/文件可安全移除至回收目录，软链只删除链接本身。项目级、启动参数和动态注入来源不列；本地发现不保证运行时已加载。
 - **MCP**：读取 Codex `config.toml`、Claude Code `.claude.json`、Antigravity `mcp_config.json`、DSH 原生的两层 `cordis.patch.yml`（`@deepseek-ai/dsh-mcp-client` 条目；新增写入当前 profile 的补丁，编辑改条目所在文件，移除清掉两层的同名条目）；开启某端 = 把已有配置翻译成该端格式写入（环境变量引用 `${KEY}` 与 Codex `env_vars` 互转）；支持手工添加与编辑，写回时保留各端原有的未建模字段（如 `alwaysLoad`）。全部写入局部合并、原子替换。
@@ -13,15 +13,25 @@
 - **不做的事**：不从 GitHub 安装 Skills / MCP、不解析仓库、不调用 AI 分析、不管理 CLI 工具（如 codegraph）的安装升级、不查 Skills / MCP 的远端版本。
 - **DSH 设置管理页**：挂载在「设置 → Skills & MCP」，支持桌面端与窄屏视图。
 
-## 自定义 Harness
+## Harness 自动发现与自定义端
 
-自动读取 `harness-plugin.customHarnesses`，除四个内置端外，支持 `kind: codex` 与 `kind: claude-code` 的自定义端。按各条目的 `id` 独立显示、`label` 命名，Skills、MCP、Hooks、插件和规则沿用对应类型的现有操作（插件仍只读）。设置变更后点击刷新即可重新读取，端选择会记住自定义 ID。
+每次刷新和操作通过宿主 `harness.harnessCatalog({})` 获取注册端的顺序、名称和类型，包括隐藏或尚未安装 CLI 的端（这是本机配置管理，不是会话端选择器）。provider 的内置/自定义名称修改会自动跟随，不再维护另一份展示名单。旧 provider 或未安装 provider 时，回退到六种已适配内置端和已有自定义配置；接口调用失败则报错，不使用过期目录继续写入。未来未知类型明确提示尚未适配，不猜测其路径或写入格式。
+
+同时读取 `harness-plugin.customHarnesses` 的启动和路径字段，支持 `kind: codex` 与 `kind: claude-code` 的自定义端。按各条目的 `id` 独立显示、`label` 命名，Skills、MCP、Hooks、插件和规则沿用对应类型的现有操作（插件仍只读）。设置变更后点击刷新即可重新读取，端选择会记住自定义 ID。
 
 目录优先级为该条目的 `configDir` > 该端 `env` 或进程中的 `CODEX_HOME` / `CLAUDE_CONFIG_DIR` > CLI 默认目录；Claude 包装命令为 reclaude 时保留账号目录探测。不继承内置端的 `codexConfigDir` / `claudeConfigDir` 覆盖值。两个端指向相同目录时，共享同一份本机配置；需要隔离时为各端设置不同的 `configDir`。自定义端从配置移除后，规则片段仍保留其 ID，恢复同 ID 时可继续使用。
 
+## OpenCode
+
+- 配置目录：`OPENCODE_CONFIG_DIR` > `$XDG_CONFIG_HOME/opencode` > `~/.config/opencode`；插件缓存遵循 `$XDG_CACHE_HOME/opencode`。按优先级读取 `opencode.json`、`opencode.jsonc` 和显式 `OPENCODE_CONFIG`。
+- Skills：自有 `skills/` 支持嵌套（最多六层）和根目录 Markdown，兼容只读 `~/.claude/skills`、`~/.agents/skills`（尊重 Claude Skills 禁用环境变量）；配置的绝对路径和 `~/` 额外来源只读。相对来源依赖运行时工作目录，不猜测为配置目录；不联网获取远程 Skills。
+- MCP：兼容 V2 `mcp.servers` 与已有旧版 `mcp.<key>`，空配置默认使用 V2。`local.command` 为数组、环境变量字段为 `environment`，HTTP 为 `remote`；`{env:KEY}` 与其他端引用格式互转。JSONC 局部编辑保留注释及其他配置，修改条目所在文件，删除所有用户配置层的同名条目；损坏配置拒写。
+- 插件：只读扫描 `plugin/`、`plugins/` 的本地资源，以及 `plugins` / 旧 `plugin` 中已落地的本地、npm、Git 包；npm 缓存选当前未被 rejected 的安装代，缺失资源报错，不执行代码或联网。仅表示本地发现，不保证插件运行时加载。
+- 规则写入该目录的 `AGENTS.md`，不自动分配旧规则；没有可编辑的 Hooks 配置。项目级、临时内联配置、系统/MDM 管理配置和运行时策略不纳入本页。
+
 ## 开发与热加载
 
-需要 Node.js 22.5+（使用内置 glob 匹配，无新增依赖）。
+需要 Node.js 22.5+（使用内置 glob 匹配；JSONC 局部编辑使用打包内置的 `jsonc-parser`）。
 
 ```bash
 npm install

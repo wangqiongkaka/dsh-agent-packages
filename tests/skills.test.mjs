@@ -11,6 +11,7 @@ import { PackageManagerService } from '../src/service.mjs';
 
 delete process.env.DSH_AGENTS_HOME;
 delete process.env.DSH_BUNDLED_SKILL_DIR;
+for (const key of ['OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME']) delete process.env[key];
 
 async function setup(t) {
   const home = await mkdtemp(join(tmpdir(), 'ap-skill-discovery-'));

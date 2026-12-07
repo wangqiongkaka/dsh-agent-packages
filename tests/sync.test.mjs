@@ -10,6 +10,7 @@ import { readHarnessClaudeCommand, readHarnessClaudeConfigDir, readHarnessCodexC
 
 // 测试只用临时目录，避免经环境变量读到本机真实的 Claude / Codex 配置
 delete process.env.CLAUDE_CONFIG_DIR;
+for (const key of ['OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME']) delete process.env[key];
 delete process.env.CODEX_HOME;
 delete process.env.PI_CODING_AGENT_DIR;
 delete process.env.DSH_AGENTS_HOME;
@@ -426,7 +427,7 @@ test('插件：只读展示各端已装插件，按「名称@市场」合并；�
   assert.equal(tidy.harnesses.codex, undefined);
   assert.equal(state.plugins.plugins.find(p => p.id === 'browser@openai-bundled').builtin, true);
   assert.equal('marketplaces' in state.plugins, false);
-  assert.deepEqual(state.harnesses.map(h => h.command), ['codex', 'claude', 'agy', '', ''], '各端插件命令名，提示手工安装用');
+  assert.deepEqual(state.harnesses.map(h => h.command), ['codex', 'claude', 'agy', '', '', 'opencode'], '各端插件命令名，提示手工安装用');
 
   // 插件由各端原生命令手工安装，页面不再执行任何插件或市场命令
   for (const type of ['plugin.toggle', 'plugin.update', 'marketplace.add', 'marketplace.toggle', 'marketplace.refresh', 'marketplace.plugins']) {
@@ -636,8 +637,9 @@ test('dsh-harness-provider 显式配置 claudeConfigDir：优先于 reclaude 探
   await service.init();
   await makeSkill(join(configDir, 'skills'), 'alpha');
   await makeSkill(join(homeDir, '.claude', 'skills'), 'stray');
-  const names = (await service.state()).skills.rows.map(r => r.name);
-  assert.deepEqual(names, ['alpha'], 'Claude Code 的 Skills 从配置目录读取，不读默认目录');
+  const rows = (await service.state()).skills.rows;
+  assert.deepEqual(rows.filter(row => row.harnesses['claude-code']).map(row => row.name), ['alpha'], 'Claude Code 的 Skills 从配置目录读取，不读默认目录');
+  assert.ok(rows.find(row => row.name === 'stray').harnesses.opencode, 'OpenCode 仍按自身规则读取默认 Claude 兼容目录');
   await service.action({ type: 'mcp.save', key: 'dir-mcp', harnesses: ['claude-code'], spec: { command: 'npx', args: ['dir-mcp'] } });
   assert.equal((await readJsonMcpServers(join(configDir, '.claude.json')))['dir-mcp'].command, 'npx');
   assert.equal(await exists(join(homeDir, '.claude.json')), false);
@@ -750,7 +752,7 @@ test('自定义 Harness：动态识别、独立目录、两种格式的 Skills/M
   await writeFile(join(pluginDir, 'hooks', 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'plugin-hook' }] }] } }));
   await writeFile(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'private@tools': [{ scope: 'user', version: '1', installPath: pluginDir }] } }));
   let state = await service.state();
-  assert.equal(state.harnesses.length, 7);
+  assert.equal(state.harnesses.length, 8);
   assert.equal(state.harnesses.find(h => h.id === 'custom-codex').label, '工作 Codex');
   assert.equal(state.skills.rows.find(r => r.name === 'plugin-skill').harnesses['custom-claude'].plugin, 'private');
   assert.equal(state.plugins.plugins[0].harnesses['custom-claude'].version, '1');
@@ -782,7 +784,7 @@ test('自定义 Harness：动态识别、独立目录、两种格式的 Skills/M
   for (const file of ['.codex/config.toml', '.codex/AGENTS.md', '.claude.json', '.claude/settings.json', '.claude/CLAUDE.md']) assert.equal(await exists(join(homeDir, file)), false, file);
   entries = [];
   state = await service.state();
-  assert.equal(state.harnesses.length, 5);
+  assert.equal(state.harnesses.length, 6);
   assert.deepEqual(state.instructions.snippets[0].harnesses, snippets[0].harnesses, '移除端配置时仍保留规则选择');
   await assert.rejects(service.action({ type: 'hook.save', harness: 'custom-codex' }), /不支持/);
 });
@@ -831,7 +833,9 @@ test('插件入口：Settings 缺少 customHarnesses 时，后台接口仍展示
   const { base } = await setup(t, 'ap-custom-entry-');
   const entries = [{ id: 'reclaude', label: 'Reclaude', kind: 'claude-code', command: 'reclaude', configDir: join(base, 'reclaude') }];
   let handler;
+  let catalogCalls = 0;
   const services = {
+    harness: { harnessCatalog: async input => { assert.deepEqual(input, {}); catalogCalls++; return [{ id: 'opencode', kind: 'opencode', label: '工作 OpenCode' }, { id: 'reclaude', kind: 'claude-code', label: 'Reclaude' }]; } },
     settings: { describe: () => [{ ns: 'harness-plugin', value: {} }], configure: () => () => {} },
     configEditor: { entries: () => [{ options: { id: 'harness-plugin' }, fiber: { effectiveConfig: { customHarnesses: entries } } }] },
   };
@@ -858,6 +862,9 @@ test('插件入口：Settings 缺少 customHarnesses 时，后台接口仍展示
   assert.equal(response.status, 200);
   const state = await response.json();
   assert.equal(state.harnesses.find(h => h.id === 'reclaude')?.label, 'Reclaude');
+  assert.deepEqual(state.harnesses.map(h => h.id), ['opencode', 'reclaude']);
+  assert.equal(state.harnesses[0].label, '工作 OpenCode');
+  assert.equal(catalogCalls, 1, '入口通过宿主 harness 服务读取目录');
 });
 
 test('mcp.save 支持直传 configs 写回额外字段/删除 extra 并校验拒绝非法配置', async t => {

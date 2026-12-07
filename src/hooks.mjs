@@ -109,7 +109,7 @@ export async function listHooks(harnessPaths) {
     result[id].push(...flattenHooks(eventsOf(await readJson(files[id])), { source: '用户配置', file: files[id] }, { editable: true }));
   }
   // Antigravity 的 hooks.json 外层多一级来源名（如 coding-agents、impeccable）
-  for (const [name, events] of Object.entries((await readJson(files.antigravity)) ?? {})) {
+  for (const [name, events] of Object.entries((result.antigravity ? await readJson(files.antigravity) : null) ?? {})) {
     if (isObj(events)) result.antigravity.push(...flattenHooks(eventsOf(events), { source: name, file: files.antigravity }, { editable: true, group: name }));
   }
   const state = await readPluginState(harnessPaths);

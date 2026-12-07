@@ -8,6 +8,7 @@ import { InstructionsStore } from '../src/instructions.mjs';
 import { PackageManagerService } from '../src/service.mjs';
 
 delete process.env.CLAUDE_CONFIG_DIR;
+for (const key of ['OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME']) delete process.env[key];
 delete process.env.CODEX_HOME;
 
 const HARNESSES = ['codex', 'claude-code', 'antigravity', 'dsh'];

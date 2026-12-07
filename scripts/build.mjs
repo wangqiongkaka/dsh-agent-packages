@@ -13,6 +13,8 @@ const serverOptions = {
   format: 'esm',
   target: 'node22',
   external: ['@deepseek-ai/*'],
+  // JSONC 的 UMD 包装不能静态打包，产物改用 ESM；源码直跑仍用 Node 可加载的标准入口。
+  alias: { 'jsonc-parser': 'jsonc-parser/lib/esm/main.js' },
   // 打包进来的 CJS 依赖（如 yaml）会 require('process')，ESM 产物里需提供真正的 require，否则 DSH 加载时报 Dynamic require
   banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
   sourcemap: true,

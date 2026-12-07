@@ -2,8 +2,9 @@ import { harnessPath, harnessIds, harnessKind } from './shared.mjs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { readPiPlugins } from './pi-plugins.mjs';
+import { readOpenCodePlugins } from './opencode.mjs';
 
-export const PLUGIN_HARNESSES = ['codex', 'claude-code', 'antigravity', 'pi'];
+export const PLUGIN_HARNESSES = ['codex', 'claude-code', 'antigravity', 'pi', 'opencode'];
 // Codex 随应用自带的市场，插件归入单独的折叠组
 export const BUILTIN_MARKETPLACES = ['openai-bundled', 'openai-primary-runtime'];
 
@@ -73,6 +74,7 @@ export async function readPluginState(harnessPaths) {
   }
 
   const agyPlugins = [];
+  if (!harnessIds(harnessPaths).includes('antigravity')) return state;
   // agy 停用记在 config.json 的 plugins.<名称>.enabled；没有记录视为启用
   const agyConfig = (await readJsonQuiet(join(dirname(harnessPaths.antigravity.pluginsDir), 'config.json')))?.plugins ?? {};
   try {
@@ -139,12 +141,12 @@ export async function listPlugins(harnessPaths) {
       rows.get(id).harnesses[harnessId] = { version: plugin.version, installPath: plugin.installPath };
     }
   }
-  for (const plugin of state.antigravity.plugins) {
+  for (const plugin of state.antigravity?.plugins ?? []) {
     const id = [...rows.keys()].find(key => rows.get(key).name === plugin.name) || `${plugin.name}@`;
     if (!rows.has(id)) rows.set(id, { id, name: plugin.name, marketplace: '', harnesses: {} });
     rows.get(id).harnesses.antigravity = { version: plugin.version, installPath: plugin.installPath };
   }
-  const pi = await readPiPlugins(harnessPaths);
+  const pi = harnessIds(harnessPaths).includes('pi') ? await readPiPlugins(harnessPaths) : { plugins: [], errors: [] };
   for (const plugin of pi.plugins) {
     const sameName = plugin.type === 'package' && [...rows.keys()].find(key => rows.get(key).name === plugin.name && !rows.get(key).harnesses.pi && !BUILTIN_MARKETPLACES.includes(rows.get(key).marketplace));
     const id = sameName || `${plugin.name}@pi:${plugin.installPath}`;
@@ -152,9 +154,17 @@ export async function listPlugins(harnessPaths) {
     const { name, ...entry } = plugin;
     rows.get(id).harnesses.pi = entry;
   }
+  const opencode = harnessIds(harnessPaths).includes('opencode') ? await readOpenCodePlugins(harnessPaths) : { plugins: [], errors: [] };
+  for (const plugin of opencode.plugins) {
+    const sameName = plugin.type === 'package' && [...rows.keys()].find(key => rows.get(key).name === plugin.name && !rows.get(key).harnesses.opencode && !BUILTIN_MARKETPLACES.includes(rows.get(key).marketplace));
+    const id = sameName || `${plugin.name}@opencode:${plugin.installPath}`;
+    if (!rows.has(id)) rows.set(id, { id, name: plugin.name, marketplace: '', harnesses: {} });
+    const { name, ...entry } = plugin;
+    rows.get(id).harnesses.opencode = entry;
+  }
   const sortBy = key => (a, b) => a[key].localeCompare(b[key]);
   return {
     plugins: [...rows.values()].map(row => ({ ...row, builtin: BUILTIN_MARKETPLACES.includes(row.marketplace) })).sort(sortBy('id')),
-    errors: pi.errors.length ? { pi: pi.errors.join('；') } : {},
+    errors: { ...(pi.errors.length ? { pi: pi.errors.join('；') } : {}), ...(opencode.errors.length ? { opencode: opencode.errors.join('；') } : {}) },
   };
 }

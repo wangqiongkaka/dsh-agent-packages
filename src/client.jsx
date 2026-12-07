@@ -92,7 +92,7 @@ function HarnessPicker({ items, picked, onChange }) {
       <ul className="ap-paths-list ap-pick-list" aria-label="选择要查看的端">
         <li>
           <label className="ap-pick">
-            <input type="checkbox" checked={all} onChange={() => onChange(all ? [DEFAULT_PICK] : [...HARNESS_IDS])} />
+            <input type="checkbox" checked={all} onChange={() => onChange(all ? [HARNESS_IDS.includes(DEFAULT_PICK) ? DEFAULT_PICK : HARNESS_IDS[0]] : [...HARNESS_IDS])} />
             <b>全部</b>
           </label>
         </li>
@@ -160,7 +160,7 @@ export function PackagesPage() {
   function setState(data) {
     setPicked(prev => {
       const valid = prev.filter(id => data.harnesses.some(h => h.id === id));
-      return valid.length ? valid : [DEFAULT_PICK];
+      return valid.length ? valid : [data.harnesses.some(h => h.id === DEFAULT_PICK) ? DEFAULT_PICK : data.harnesses[0].id];
     });
     setSnapshot(data);
   }
@@ -311,6 +311,9 @@ export function PackagesPage() {
           <span>{error}</span>
           {!state && <Button variant="outline" onClick={() => setReloadTick(v => v + 1)}>重试</Button>}
         </div>
+      )}
+      {state?.harnessErrors?.length > 0 && (
+        <ul className="ap-read-errors" role="alert">{state.harnessErrors.map(message => <li key={message}>{message}</li>)}</ul>
       )}
       {notice && (
         <div className={`ap-banner-notice ${noticeWarn ? 'is-warn' : ''}`.trim()} role="status">

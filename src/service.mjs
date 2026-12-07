@@ -45,6 +45,7 @@ export class PackageManagerService {
     const staticClaudeConfigDir = typeof options.claudeConfigDir === 'string' ? options.claudeConfigDir.trim() : '';
     const staticCodexConfigDir = typeof options.codexConfigDir === 'string' ? options.codexConfigDir.trim() : '';
     this.customHarnesses = options.customHarnesses ?? [];
+    this.harnessCatalog = options.harnessCatalog ?? null;
     this.dshSkillConfigs = options.dshSkillConfigs ?? [];
     this.codexHome = typeof options.codexHome === 'string' ? options.codexHome.trim() : '';
     this.harnessPaths = resolveHarnessPaths({
@@ -52,6 +53,9 @@ export class PackageManagerService {
       dshHome: options.dshHome,
       codexHome: staticCodexConfigDir || this.codexHome,
       claudeConfigDir: staticClaudeConfigDir,
+      piConfigDir: options.piConfigDir,
+      opencodeConfigDir: options.opencodeConfigDir,
+      opencodeCacheDir: options.opencodeCacheDir,
     });
     this.execImpl = options.execImpl ?? defaultExecFile;
     // Claude Code / Codex 启动命令与配置目录，均可为取值函数以读到 dsh-harness-provider 最新设置
@@ -102,6 +106,28 @@ export class PackageManagerService {
         meta: { ...HARNESS_META[entry.kind], id: entry.id, kind: entry.kind, label: (typeof entry.label === 'string' && entry.label.trim()) || entry.id },
       };
     }
+    const catalog = typeof this.harnessCatalog === 'function' ? await this.harnessCatalog() : this.harnessCatalog;
+    if (catalog !== null && catalog !== undefined) {
+      if (!Array.isArray(catalog) || !catalog.length) throw new Error('Harness 目录不可用，请稍后刷新');
+      paths.harnessIds = [];
+      paths.harnessErrors = [];
+      const seen = new Set();
+      for (const entry of catalog) {
+        if (!entry || typeof entry.id !== 'string' || !/^(?!last$|harness$)[a-z0-9][a-z0-9_-]{0,63}$/.test(entry.id) || seen.has(entry.id)) throw new Error('Harness 目录格式错误');
+        seen.add(entry.id);
+        const target = harnessPath(paths, entry.id);
+        const kind = target?.meta?.kind ?? (HARNESS_IDS.includes(entry.id) ? entry.id : null);
+        if (!target?.skillsDir || kind !== entry.kind) {
+          paths.harnessErrors.push(`${typeof entry.label === 'string' ? entry.label : entry.id} 尚未适配，未读取或写入该端配置`);
+          continue;
+        }
+        const next = { ...target, meta: { ...HARNESS_META[kind], ...target.meta, id: entry.id, kind, label: (typeof entry.label === 'string' && entry.label.trim()) || entry.id } };
+        if (Object.hasOwn(paths.customHarnessPaths, entry.id)) paths.customHarnessPaths[entry.id] = next;
+        else paths[entry.id] = next;
+        paths.harnessIds.push(entry.id);
+      }
+      if (!paths.harnessIds.length) throw new Error('Harness 目录没有可管理的端');
+    }
     return paths;
   }
 
@@ -134,11 +160,12 @@ export class PackageManagerService {
         supportsMcp: mcpHarnesses(paths).includes(id),
         // Pi 的资源包与本地扩展只读展示，安装仍由 Pi 管理。
         supportsPlugins: (harnessMeta(paths, id).kind ?? id) !== 'dsh',
-        pluginsFile: id === 'pi' ? join(paths.pi.configDir, 'settings.json') : undefined,
+        pluginsFile: id === 'pi' ? join(paths.pi.configDir, 'settings.json') : id === 'opencode' ? paths.opencode.mcpReadFiles.join(' + ') : undefined,
         hooksFile: hookFiles[id],
         // 各端插件 CLI 的命令名，提示用户手工安装时用哪个命令；Antigravity 固定为 agy
-        command: harnessPath(paths, id).command ?? (id === 'antigravity' ? 'agy' : ''),
+        command: harnessPath(paths, id).command ?? (id === 'antigravity' ? 'agy' : id === 'opencode' ? 'opencode' : ''),
       })),
+      harnessErrors: paths.harnessErrors ?? [],
       trashDir: join(this.root, 'trash'),
       skills: serializeSkills(skills),
       mcp: {

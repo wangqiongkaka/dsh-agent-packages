@@ -57,6 +57,22 @@ export function resolvePiPaths(home, explicitConfigDir = '') {
   };
 }
 
+export function resolveOpenCodePaths(home, options = {}) {
+  const configDir = resolveConfigPath(options.opencodeConfigDir || process.env.OPENCODE_CONFIG_DIR, home)
+    || join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode');
+  const mcpFile = join(configDir, 'opencode.jsonc');
+  return {
+    configDir,
+    skillsDir: join(configDir, 'skills'),
+    mcpFile,
+    mcpReadFiles: [...new Set([join(configDir, 'opencode.json'), mcpFile, process.env.OPENCODE_CONFIG].filter(Boolean))],
+    mcpFormat: 'jsonc-opencode',
+    instructionsFile: join(configDir, 'AGENTS.md'),
+    cacheDir: options.opencodeCacheDir || join(process.env.XDG_CACHE_HOME || join(home, '.cache'), 'opencode'),
+    disableClaudeSkills: ['1', 'true'].includes(process.env.OPENCODE_DISABLE_CLAUDE_CODE) || ['1', 'true'].includes(process.env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS),
+  };
+}
+
 // DSH 的配置按 profile 组合（profiles/<名字>/cordis.yml + 同目录 cordis.patch.yml），<DSH_HOME>/cordis.patch.yml 作为全局补丁也会加载
 // （改动后 DSH 立即热重载）。DSH 后台进程的工作目录就是当前 profile 根目录；不在 DSH 里运行时按桌面端
 export function dshProfileDir(dshHome, explicit = '') {
@@ -97,5 +113,6 @@ export function resolveHarnessPaths(options = {}) {
       instructionsFile: join(dshHome, 'AGENTS.md'),
     },
     pi: resolvePiPaths(home, options.piConfigDir || process.env.PI_CODING_AGENT_DIR),
+    opencode: resolveOpenCodePaths(home, options),
   };
 }

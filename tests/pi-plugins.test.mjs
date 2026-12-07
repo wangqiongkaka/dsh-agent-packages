@@ -7,6 +7,8 @@ import { resolveHarnessPaths } from '../src/constants.mjs';
 import { listPlugins, pluginSkillDirs } from '../src/plugins.mjs';
 import { listHooks } from '../src/hooks.mjs';
 
+for (const key of ['OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME']) delete process.env[key];
+
 async function setup(t) {
   const home = await mkdtemp(join(tmpdir(), 'ap-pi-plugins-'));
   t.after(() => rm(home, { recursive: true, force: true }));

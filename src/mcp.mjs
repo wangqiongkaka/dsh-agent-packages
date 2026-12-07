@@ -9,6 +9,7 @@ import {
 import { readFile } from 'node:fs/promises';
 import { isMap, isSeq, parseDocument, visit } from 'yaml';
 import { writeFileAtomic } from './store.mjs';
+import { readOpenCodeMcp, writeOpenCodeMcp } from './opencode.mjs';
 import { DSH_MCP_KEY_RE, PI_MCP_KEY_RE, harnessPath, harnessIds, harnessMeta, harnessKind, isPlainObject } from './shared.mjs';
 import { DSH_JS_TAG as JS_TAG, renderMcpForHarness as render, specFromRaw, validateDirectMcpConfig } from './mcp-render.mjs';
 
@@ -130,6 +131,7 @@ export async function removeDshMcpServer(target, key) {
 }
 
 async function readServers(target) {
+  if (target.mcpFormat === 'jsonc-opencode') return readOpenCodeMcp(target);
   if (target.mcpFormat === 'yaml-dsh') {
     // 全局补丁在前、profile 补丁在后；同名时后者覆盖（DSH 本身会让后加载的同名服务器报错）
     const merged = {};
@@ -168,6 +170,7 @@ export async function listMcp(harnessPaths) {
 }
 
 async function writeServer(target, key, config) {
+  if (target.mcpFormat === 'jsonc-opencode') return writeOpenCodeMcp(target, key, config);
   if (target.mcpFormat === 'yaml-dsh') return upsertDshMcpServer(target, key, config);
   return target.mcpFormat === 'toml'
     ? upsertCodexMcpServer(target.mcpFile, key, config)
@@ -183,6 +186,7 @@ export async function removeMcp({ harnessPaths, key, harness }) {
   const { rows } = await listMcp(harnessPaths);
   if (!rows.find(item => item.key === key)?.harnesses[harness]) return { detail: `${label} 没有「${key}」，无需操作` };
   if (target.mcpFormat === 'yaml-dsh') return { detail: `已从 ${(await removeDshMcpServer(target, key)).join('、')} 移除「${key}」` };
+  if (target.mcpFormat === 'jsonc-opencode') return { detail: `已从 ${(await writeOpenCodeMcp(target, key, undefined)).filePath} 移除「${key}」` };
   if (target.mcpFormat === 'toml') await removeCodexMcpServer(target.mcpFile, key);
   else await removeJsonMcpServer(target.mcpFile, key);
   return { detail: `已从 ${target.mcpFile} 移除「${key}」` };
@@ -213,6 +217,7 @@ function normalizeSpec(spec) {
 export async function saveMcp({ harnessPaths, key, spec, specs = {}, configs, harnesses, mode = 'add' }) {
   if (!MCP_KEY_RE.test(String(key ?? ''))) throw new Error('MCP key 只能包含字母、数字、点、下划线、@ 和短横线，且以字母或数字开头');
   if (configs !== undefined && !isPlainObject(configs)) throw new Error('configs 参数格式不正确');
+  if ((harnesses ?? []).some(h => !mcpHarnesses(harnessPaths).includes(h))) throw new Error('包含不支持或不可写入 MCP 的端');
   const targets = (harnesses ?? []).filter(h => harnessPath(harnessPaths, h)?.mcpFile);
   if (!targets.length) throw new Error('至少选择一个可写入 MCP 的端');
   if (targets.includes('dsh') && !DSH_MCP_KEY_RE.test(key)) throw new Error('DSH 原生的 MCP key 只能包含字母、数字、下划线和短横线，最长 32 位');

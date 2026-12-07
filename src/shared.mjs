@@ -6,7 +6,7 @@ export function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export const HARNESS_IDS = ['codex', 'claude-code', 'antigravity', 'dsh', 'pi'];
+export const HARNESS_IDS = ['codex', 'claude-code', 'antigravity', 'dsh', 'pi', 'opencode'];
 export const HARNESS_META = {
   codex: {
     id: 'codex',
@@ -38,6 +38,14 @@ export const HARNESS_META = {
     supportsSkills: true,
     supportsMcp: true,
     mcpFormat: 'yaml-dsh',
+    instructionsFileName: 'AGENTS.md',
+  },
+  opencode: {
+    id: 'opencode',
+    label: 'OpenCode',
+    supportsSkills: true,
+    supportsMcp: true,
+    mcpFormat: 'jsonc-opencode',
     instructionsFileName: 'AGENTS.md',
   },
   pi: {
@@ -86,7 +94,7 @@ export function composeInstructionContent({ shared = '', privateContent = '' } =
 }
 
 // 路径快照同时携带端的元数据；旧调用方仍可只传内置路径。
-export const harnessIds = paths => [...HARNESS_IDS.filter(id => paths[id]?.skillsDir), ...Object.keys(paths.customHarnessPaths ?? {})];
+export const harnessIds = paths => paths.harnessIds ?? [...HARNESS_IDS.filter(id => paths[id]?.skillsDir), ...Object.keys(paths.customHarnessPaths ?? {})];
 export const harnessPath = (paths, id) => Object.hasOwn(paths.customHarnessPaths ?? {}, id) ? paths.customHarnessPaths[id] : paths[id];
 export const harnessMeta = (paths, id) => harnessPath(paths, id)?.meta ?? HARNESS_META[id];
 export const harnessKind = (paths, id) => harnessMeta(paths, id)?.kind ?? id;

@@ -12,6 +12,7 @@ import { readCodexMcpServers, readJsonMcpServers } from '../src/config-editors.m
 
 // 验收只用临时目录，避免经环境变量读到本机真实的 Claude / Codex 配置
 delete process.env.CLAUDE_CONFIG_DIR;
+for (const key of ['OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME']) delete process.env[key];
 delete process.env.CODEX_HOME;
 delete process.env.PI_CODING_AGENT_DIR;
 delete process.env.DSH_AGENTS_HOME;
@@ -122,7 +123,8 @@ try {
   await writeFile(join(claudeDir, 'CLAUDE.md'), '# Claude 规则\n');
 
   let customHarnesses = [];
-  const service = new PackageManagerService({ customHarnesses: () => customHarnesses, root: join(dshHome, 'dsh-agent-packages'), homeDir, dshHome });
+  let harnessCatalog = null;
+  const service = new PackageManagerService({ harnessCatalog: () => harnessCatalog, customHarnesses: () => customHarnesses, root: join(dshHome, 'dsh-agent-packages'), homeDir, dshHome });
   await service.init();
 
   const bundled = await build({
@@ -233,6 +235,7 @@ try {
   // 表头吸顶：页面往下滚后，标题与端名列头停在视口顶部；超过 4 端进入横向滚动模式不吸顶，这里取消 Pi 按 4 端检查
   await page.locator('.ap-paths-btn').click();
   await page.getByLabel('对比 Pi', { exact: true }).uncheck();
+  await page.getByLabel('对比 OpenCode', { exact: true }).uncheck();
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1360, height: 360 });
   await page.evaluate(() => window.scrollTo(0, 240));
@@ -331,7 +334,7 @@ try {
   await check('Antigravity', false);
   await check('DSH 原生', false);
   await check(/^Pi/, false);
-  await check(/^Pi/, false);
+  await check('OpenCode', false);
   await addBtn().click();
   await notice(/已把「playwright」写入 Codex$/);
   // 成功提示 3 秒后自动消失
@@ -348,7 +351,7 @@ try {
   await check('Claude Code', false);
   await check('DSH 原生', false);
   await check(/^Pi/, false);
-  await check(/^Pi/, false);
+  await check('OpenCode', false);
   assert.match(await page.locator('.ap-form-side .ap-code').inputValue(), /"url": "https:\/\/example.com\/mcp"/);
   await page.screenshot({ path: 'artifacts/packages-mcp-form.png', fullPage: true });
   await addBtn().click();
@@ -404,6 +407,7 @@ try {
   assert.equal(await codexBox.isDisabled(), true, '已有该 key 的端不能勾选');
   await check('Claude Code', false);
   await check(/^Pi/, false);
+  await check('OpenCode', false);
   await page.screenshot({ path: 'artifacts/packages-mcp-add-elsewhere.png', fullPage: true });
   await addBtn().click();
   await notice(/已把「codegraph」写入 Antigravity$/);
@@ -420,7 +424,7 @@ try {
   await check('Claude Code', false);
   await check('DSH 原生', false);
   await check(/^Pi/, false);
-  await check(/^Pi/, false);
+  await check('OpenCode', false);
   await addBtn().click();
   await notice(/已把「hindsight」写入 Antigravity$/);
   assert.equal((await readCodexMcpServers(join(codexDir, 'config.toml'))).hindsight.env.HINDSIGHT_MCP_HARNESS, 'codex');
@@ -434,7 +438,7 @@ try {
   await check('Claude Code', false);
   await check('DSH 原生', false);
   await check(/^Pi/, false);
-  await check(/^Pi/, false);
+  await check('OpenCode', false);
   await page.locator('.ap-editor').getByRole('button', { name: '按端不同' }).click();
   const modeVal = h => page.getByRole('textbox', { name: `MODE 在 ${h} 的值` });
   await modeVal('Codex').fill('fast');
@@ -467,6 +471,7 @@ try {
   await check('Claude Code', false);
   await check('Antigravity', false);
   await check(/^Pi/, false);
+  await check('OpenCode', false);
   const side = await page.locator('.ap-form-side').innerText();
   const dshCode = await page.locator('.ap-form-side .ap-code').inputValue();
   assert.match(side, new RegExp(`DSH 原生 · ${dshPatch.replaceAll('/', '\\/')}`), '新增预览写明 profile 补丁');
@@ -825,6 +830,7 @@ try {
   // 4 端布局：表头隐藏、格子显示端名（超过 4 端走横向滚动布局，保留表头）
   await page.locator('.ap-paths-btn').click();
   await page.getByLabel('对比 Pi', { exact: true }).uncheck();
+  await page.getByLabel('对比 OpenCode', { exact: true }).uncheck();
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.ap-col-head').isVisible(), false);
   assert.ok(await page.locator('.ap-pkg-card .ap-cell-label').first().isVisible());
@@ -1038,7 +1044,7 @@ try {
   // 六端（用户截图场景 + Pi）和十端：首尾滚动、固定操作区与所有视图的列对齐。
   const configuredCustom = [...customHarnesses];
   for (const total of [6, 10]) {
-    customHarnesses = Array.from({ length: total - 5 }, (_, i) => ({ ...configuredCustom[0], id: `extra-${i}`, label: i === 0 ? 'Reclaude' : `测试端 ${i + 1}` }));
+    customHarnesses = Array.from({ length: total - 6 }, (_, i) => ({ ...configuredCustom[0], id: `extra-${i}`, label: i === 0 ? 'Reclaude' : `测试端 ${i + 1}` }));
     await page.getByRole('tab', { name: /Skills/ }).click();
     await page.getByRole('button', { name: '刷新', exact: true }).click();
     await page.locator('.ap-paths-btn').click();
@@ -1246,6 +1252,60 @@ try {
   } finally {
     await mobileBrowser.close();
   }
+
+  // provider 目录驱动的 OpenCode：动态名称、四类资源、MCP 编辑和端移除后的选择回退。
+  customHarnesses = [];
+  const openCodeDir = join(homeDir, '.config', 'opencode');
+  await makeSkill(join(openCodeDir, 'skills'), 'opencode-only');
+  await mkdir(join(openCodeDir, 'plugins'), { recursive: true });
+  await writeFile(join(openCodeDir, 'plugins', 'local-review.ts'), 'throw new Error("不得执行");');
+  await writeFile(join(openCodeDir, 'opencode.jsonc'), '{\n  // 保留我的配置\n  "model": "keep",\n  "mcp": { "servers": { "oc-tools": { "type": "local", "command": ["node", "server.js"], "environment": { "TOKEN": "{env:TOKEN}" }, "disabled": true } } }\n}\n');
+  harnessCatalog = ['dsh', 'codex', 'claude-code', 'antigravity', 'pi', 'opencode'].map(id => ({ id, kind: id, label: id === 'opencode' ? 'OpenCode 工作端' : ({ dsh: 'DSH 原生', codex: 'Codex', 'claude-code': 'Claude Code', antigravity: 'Antigravity', pi: 'Pi' })[id] }));
+  await page.getByRole('tab', { name: /Skills/ }).click();
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await pickOnly('OpenCode 工作端');
+  await row('opencode-only').waitFor();
+  await page.setViewportSize({ width: 585, height: 900 });
+  await page.screenshot({ path: 'artifacts/packages-opencode-skills.png', fullPage: true });
+  await page.getByRole('tab', { name: /MCP/ }).click();
+  await row('oc-tools').waitFor();
+  await page.getByRole('button', { name: '编辑 oc-tools' }).click();
+  assert.match(await page.locator('#ap-mcp-code-opencode').inputValue(), /"type": "local"/);
+  assert.equal(await page.locator('#ap-mcp-command').inputValue(), 'node');
+  await page.locator('#ap-mcp-args').fill('next.js');
+  await page.screenshot({ path: 'artifacts/packages-opencode-mcp.png', fullPage: true });
+  await page.getByRole('button', { name: '保存到 OpenCode 工作端', exact: true }).click();
+  await notice(/已把「oc-tools」写入 OpenCode 工作端/);
+  assert.match(await readFile(join(openCodeDir, 'opencode.jsonc'), 'utf8'), /保留我的配置/);
+  assert.match(await readFile(join(openCodeDir, 'opencode.jsonc'), 'utf8'), /next.js/);
+  await page.getByRole('button', { name: '从 OpenCode 工作端 移除 oc-tools', exact: true }).click();
+  await row('oc-tools').locator('.ap-confirm').getByRole('button', { name: '确认移除' }).click();
+  await row('oc-tools').waitFor({ state: 'detached' });
+  await page.getByRole('tab', { name: /插件/ }).click();
+  await row('local-review').waitFor();
+  await row('local-review').getByRole('button', { name: 'local-review', exact: true }).click();
+  assert.match(await row('local-review').innerText(), /本地扩展/);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.screenshot({ path: 'artifacts/packages-opencode-plugins-mobile.png', fullPage: true });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await page.getByRole('tab', { name: /Hooks/ }).click();
+  assert.match(await page.locator('.ap').innerText(), /没有 hooks 机制/);
+  await page.getByRole('tab', { name: /规则/ }).click();
+  await page.getByRole('group', { name: '预览的端' }).getByRole('button', { name: 'OpenCode 工作端', exact: true }).click();
+  assert.match(await page.locator('.ap-instr-path').innerText(), /opencode\/AGENTS.md/);
+  await page.screenshot({ path: 'artifacts/packages-opencode-rules-mobile.png', fullPage: true });
+  await page.getByRole('tab', { name: /Skills/ }).click();
+  await pickOnly('Claude Code');
+  harnessCatalog = [{ id: 'opencode', kind: 'opencode', label: 'OpenCode 工作端' }];
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await row('opencode-only').waitFor();
+  assert.equal(await page.locator('.ap-paths-btn').innerText(), '全部端', '被移除的默认选择回退到目录里的唯一端');
+  await page.getByRole('tab', { name: /规则/ }).click();
+  assert.equal(await page.getByRole('group', { name: '预览的端' }).getByRole('button').count(), 1);
+  await page.getByRole('tab', { name: /Skills/ }).click();
+  harnessCatalog = [...harnessCatalog, { id: 'future', kind: 'future', label: '未来端' }];
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await page.getByRole('alert').getByText(/未来端.*尚未适配/).waitFor();
 
   assert.deepEqual(pageErrors, [], `页面报错：${pageErrors.join('; ')}`);
   assert.deepEqual(failedRequests, [], `请求失败：${failedRequests.join('; ')}`);

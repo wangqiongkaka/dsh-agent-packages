@@ -21,6 +21,7 @@ export async function apply(ctx, config = {}) {
   const manager = new PackageManagerService({
     root,
     customHarnesses: () => readHarnessCustomHarnesses(getSettings, () => ctx.get('configEditor')),
+    harnessCatalog: () => ctx.get('harness')?.harnessCatalog?.({}) ?? null,
     dshSkillConfigs: () => readDshSkillConfigs(() => ctx.get('configEditor')),
     claudeCommand: () => readHarnessClaudeCommand(getSettings),
     claudeConfigDir: () => readHarnessClaudeConfigDir(getSettings),

@@ -49,7 +49,7 @@ function entryLabel(entry) {
 function dependentHarnesses(row, harness) {
   const entry = row.harnesses[harness];
   if (!entry || entry.plugin || entry.isSymlink || !entry.real) return [];
-  return HARNESS_IDS.filter(h => h !== harness && row.harnesses[h]?.real === entry.real);
+  return HARNESS_IDS.filter(h => h !== harness && row.harnesses[h]?.real === entry.real && row.harnesses[h].path !== entry.path);
 }
 
 export function SkillsView({ ctx }) {
