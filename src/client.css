@@ -491,16 +491,16 @@
   gap: 8px;
   padding: 8px 0 4px 18px;
 }
-/* 插件展开后只列本地发现的资源名称；端列横滚时，详情仍在当前面板内换行。 */
-.ap-plugin-details { min-width: 0; overflow-wrap: anywhere; }
-.ap-matrix-many .ap-plugin-details {
+/* 端列横滚时，Skill 和插件详情仍在当前面板内换行。 */
+.ap-resource-details { min-width: 0; overflow-wrap: anywhere; }
+.ap-matrix-many .ap-resource-details {
   position: sticky;
   left: 0;
   width: min(100%, calc(100cqi - 2px));
   padding: 6px 14px 12px 32px;
 }
-.ap-plugin-detail + .ap-plugin-detail { border-top: 1px solid var(--ap-row-line); padding-top: 8px; }
-.ap-plugin-detail h4 {
+.ap-resource-details > section + section { border-top: 1px solid var(--ap-row-line); padding-top: 8px; }
+.ap-resource-details h4 {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -509,9 +509,9 @@
   font-size: 12px;
   font-weight: 400;
 }
-.ap-plugin-detail h4 strong { color: var(--ap-text); font-size: 13px; font-weight: 600; }
+.ap-resource-details h4 strong { color: var(--ap-text); font-size: 13px; font-weight: 600; }
 .ap-plugin-disabled { color: var(--ap-warn-text); }
-.ap-plugin-detail dl, .ap-plugin-detail > .ap-help { margin: 4px 0 0; }
+.ap-plugin-detail dl, .ap-resource-details > section > .ap-help { margin: 4px 0 0; }
 .ap-plugin-detail dl > div { display: grid; grid-template-columns: 48px minmax(0, 1fr); line-height: 20px; }
 .ap-plugin-detail dt { font-size: 12px; color: var(--ap-muted); }
 .ap-plugin-detail dd { margin: 0; display: flex; flex-wrap: wrap; column-gap: 12px; }
@@ -540,9 +540,6 @@
 }
 .ap-mini-list li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .ap-mini-list li:last-child { border-bottom: 0; }
-.ap-detail-harness li { align-items: flex-start; }
-.ap-detail-name { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.ap-detail-state { text-align: right; color: var(--ap-muted); overflow-wrap: anywhere; }
 .ap-warning-list { margin: 0 0 12px; }
 
 /* MCP 各端配置对比 */

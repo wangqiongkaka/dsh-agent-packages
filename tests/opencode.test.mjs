@@ -165,3 +165,41 @@ test('OpenCode 插件：本地扩展、包、npm 当前代、禁用及缺失诊�
   assert.match(state.plugins.errors.opencode, /未找到本地安装/);
   assert.ok(!state.hooks.opencode.length, '插件不伪装成可编辑 Hooks');
 });
+
+test('OpenCode 作用域包优先识别分层缓存，兼容旧目录并只报告缺失包名', async t => {
+  const { service, dir, cache } = await setup(t);
+  const manifest = (root, generation, name) => join(cache, 'npm', root, generation, 'node_modules', name, 'package.json');
+  const name = '@team/review';
+  await json(join(dir, 'opencode.json'), { plugin: [name, '@team/check@2', '@team/missing@1', 'https://example.org/repo?token=secret'] });
+  await json(manifest('@team/review@latest', '100', name), { name, version: '1.0.0' });
+  await json(manifest('@team/review@latest', '101', name), { name, version: 'rejected' });
+  await file(join(cache, 'npm', '@team/review@latest', '101.rejected'), '');
+  await json(manifest('@team_review@latest', '99', name), { name, version: 'old' });
+  await json(manifest('@team/check@2', '1', '@team/check'), { name: '@team/check', version: '2.0.0' });
+  const { plugins } = await service.state();
+  assert.deepEqual(plugins.plugins.map(row => [row.name, row.harnesses.opencode.version]), [
+    ['@team/check', '2.0.0'], [name, '1.0.0'],
+  ]);
+  assert.match(plugins.errors.opencode, /@team\/missing/);
+  assert.doesNotMatch(plugins.errors.opencode, /@team\/(review|check)|example\.org|secret/);
+});
+
+test('OpenCode 同时读取 plugin 和 plugins，按真实路径去重，单个字段异常不影响另一项', async t => {
+  const { home, service, dir, cache } = await setup(t);
+  const local = join(home, '.hindsight', 'coding-agents');
+  const file = join(dir, 'opencode.json');
+  await json(join(local, 'package.json'), { name: '@team/agents', version: '0.9.1' });
+  await json(join(cache, 'npm/@team/tools@latest/100/node_modules/@team/tools/package.json'), { name: '@team/tools', version: '5.3.3' });
+  await json(file, { plugin: [local], plugins: ['@team/tools'] });
+  const both = (await service.state()).plugins;
+  assert.deepEqual(both.plugins.map(row => row.name), ['@team/agents', '@team/tools']);
+  assert.equal(both.errors.opencode, undefined);
+  await json(file, { plugin: [local], plugins: ['~/.hindsight/coding-agents'] });
+  assert.equal((await service.state()).plugins.plugins.length, 1);
+  for (const key of ['plugin', 'plugins']) {
+    await json(file, { plugin: [local], plugins: ['@team/tools'], [key]: 'invalid' });
+    const result = (await service.state()).plugins;
+    assert.equal(result.errors.opencode, `OpenCode ${key} 必须是数组`);
+    assert.deepEqual(result.plugins.map(row => row.name), [key === 'plugin' ? '@team/tools' : '@team/agents']);
+  }
+});

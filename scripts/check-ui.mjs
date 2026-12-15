@@ -191,6 +191,22 @@ try {
     return !body || !head || Math.abs(body.scrollLeft - head.scrollLeft) < 1;
   });
 
+  const checkDetailOverflow = async (target, detail) => {
+    const scroller = target.locator('.ap-matrix-scroll');
+    await detail.waitFor();
+    const before = await detail.boundingBox();
+    await scroller.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+    await waitForMatrixSync(target);
+    assert.ok(await scroller.evaluate(el => el.scrollLeft > 0));
+    const after = await detail.boundingBox();
+    assert.ok(Math.abs(before.x - after.x) < 1 && after.x >= 0 && after.x + after.width <= target.viewportSize().width,
+      '横向滚动端列时，展开详情保持在可见面板内');
+    await scroller.evaluate(el => { el.scrollLeft = 0; });
+    await waitForMatrixSync(target);
+  };
+
+  const checkPluginOverflow = target => checkDetailOverflow(target, target.locator('.ap-plugin-details').filter({ hasText: 'tidy-review' }));
+
   await page.goto(url);
   await page.getByRole('tab', { name: /Skills/ }).waitFor();
   const tabNames = await page.getByRole('tab').allInnerTexts();
@@ -220,6 +236,26 @@ try {
   const tidySw = sw(row('tidy-helper'), 'Claude Code');
   assert.equal(await tidySw.isDisabled(), true, '插件 Skill 开关禁用');
   assert.match(await tidySw.getAttribute('aria-label'), /由插件 tidy 提供/);
+  // 横滚矩阵只展开有记录的端，完整路径在可见面板内换行。
+  const skillSearch = page.locator('.ap-search');
+  await skillSearch.fill('tidy-helper');
+  const skill = row('tidy-helper');
+  const detail = skill.locator('.ap-row-detail');
+  await skill.locator('.ap-row-toggle').click();
+  assert.deepEqual(await detail.locator('strong').allTextContents(), ['Claude Code']);
+  assert.equal(await detail.locator('code').innerText(), join(tidyDir, 'skills', 'tidy-helper'));
+  for (const width of [1120, 585, 390]) {
+    await page.setViewportSize({ width, height: 1000 });
+    assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth));
+    if (width === 390) await checkDetailOverflow(page, detail);
+    await page.locator('.ap-matrix-frame').screenshot({ path: `artifacts/packages-skill-details-${width}.png` });
+  }
+  await skill.locator('.ap-row-toggle').click();
+  await skillSearch.fill('');
+  await row('stale').locator('.ap-row-toggle').click();
+  assert.match(await row('stale').locator('.ap-row-detail').innerText(), /失效软链.*\/skills\/stale/s);
+  await row('stale').locator('.ap-row-toggle').click();
+  await page.setViewportSize({ width: 1360, height: 1000 });
   // 同步到其他端：只加不删；插件带来的、4 端都有的 Skill 没有同步入口
   assert.equal(await row('tidy-helper').getByRole('button', { name: /同步到其他端/ }).count(), 0, '插件 Skill 不能同步');
   assert.equal(await row('shared-a').getByRole('button', { name: /同步到其他端/ }).count(), 0, '4 端都有时不显示');
@@ -308,7 +344,9 @@ try {
   assert.equal(await row('shared-only').getByRole('button', { name: /移除|同步到其他端/ }).count(), 0);
   assert.equal(await page.locator('.ap-pkg-title', { hasText: 'empty-folder' }).count(), 0, '空目录不误报安装');
   await row('standalone-skill').getByRole('button', { name: 'standalone-skill', exact: true }).click();
-  assert.match(await row('standalone-skill').innerText(), /文件 .*single\.md/);
+  const fileDetail = row('standalone-skill').locator('.ap-row-detail');
+  assert.equal(await fileDetail.locator('h4 span').innerText(), '文件');
+  assert.equal(await fileDetail.locator('code').innerText(), join(piDir, 'skills', 'single.md'));
   assert.equal(await row('standalone-skill').getByRole('button', { name: /同步到其他端/ }).count(), 0, '文件不能作为目录同步');
   for (const width of [1360, 585, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
@@ -557,21 +595,6 @@ try {
   await page.screenshot({ path: 'artifacts/packages-mcp-single.png', fullPage: true });
   await row('playwright').locator('.ap-confirm').getByRole('button', { name: '取消' }).click();
   await pickAll();
-
-  const checkPluginOverflow = async target => {
-    const scroller = target.locator('.ap-matrix-scroll');
-    const detail = target.locator('.ap-plugin-details').filter({ hasText: 'tidy-review' });
-    await detail.waitFor();
-    const before = await detail.boundingBox();
-    await scroller.evaluate(el => { el.scrollLeft = el.scrollWidth; });
-    await waitForMatrixSync(target);
-    assert.ok(await scroller.evaluate(el => el.scrollLeft > 0));
-    const after = await detail.boundingBox();
-    assert.ok(Math.abs(before.x - after.x) < 1 && after.x >= 0 && after.x + after.width <= target.viewportSize().width,
-      '横向滚动端列时，插件详情保持在可见面板内');
-    await scroller.evaluate(el => { el.scrollLeft = 0; });
-    await waitForMatrixSync(target);
-  };
 
   // 3. 插件：只读，状态格展示各端安装情况；没有开关、市场分组和「添加市场」
   await page.getByRole('tab', { name: /插件/ }).click();
@@ -974,6 +997,14 @@ try {
   await page.getByRole('tab', { name: /Skills/ }).click();
   await page.screenshot({ path: 'artifacts/packages-light.png', fullPage: true });
 
+  await skillSearch.fill('shared-a');
+  const sharedSkill = row('shared-a');
+  await sharedSkill.locator('.ap-row-toggle').click();
+  assert.ok(await sharedSkill.locator('.ap-row-detail section').count() >= 4);
+  await page.locator('.ap-matrix-frame').screenshot({ path: 'artifacts/packages-skill-details-light.png' });
+  await sharedSkill.locator('.ap-row-toggle').click();
+  await skillSearch.fill('');
+
   // 7. 动态加入两种自定义端：名称、目录、表单、规则列与移动端布局。
   const customCodex = join(homeDir, 'work-codex');
   const customClaude = join(homeDir, 'work-claude');
@@ -1329,7 +1360,7 @@ try {
   await makeSkill(join(openCodeDir, 'skills'), 'opencode-only');
   await mkdir(join(openCodeDir, 'plugins'), { recursive: true });
   await writeFile(join(openCodeDir, 'plugins', 'local-review.ts'), 'throw new Error("不得执行");');
-  await writeFile(join(openCodeDir, 'opencode.jsonc'), '{\n  // 保留我的配置\n  "model": "keep",\n  "mcp": { "servers": { "oc-tools": { "type": "local", "command": ["node", "server.js"], "environment": { "TOKEN": "{env:TOKEN}" }, "disabled": true } } }\n}\n');
+  await writeFile(join(openCodeDir, 'opencode.jsonc'), '{\n  // 保留我的配置\n  "plugin": [' + JSON.stringify(hindsightDir) + '],\n  "plugins": ["@team/review"],\n  "model": "keep",\n  "mcp": { "servers": { "oc-tools": { "type": "local", "command": ["node", "server.js"], "environment": { "TOKEN": "{env:TOKEN}" }, "disabled": true } } }\n}\n');
   harnessCatalog = ['dsh', 'codex', 'claude-code', 'antigravity', 'pi', 'opencode'].map(id => ({ id, kind: id, label: id === 'opencode' ? 'OpenCode 工作端' : ({ dsh: 'DSH 原生', codex: 'Codex', 'claude-code': 'Claude Code', antigravity: 'Antigravity', pi: 'Pi' })[id] }));
   await page.getByRole('tab', { name: /Skills/ }).click();
   await page.getByRole('button', { name: '刷新', exact: true }).click();
@@ -1353,6 +1384,19 @@ try {
   await row('oc-tools').waitFor({ state: 'detached' });
   await page.getByRole('tab', { name: /插件/ }).click();
   await row('local-review').waitFor();
+  await page.locator('.ap-plugin-errors').getByText(/插件「@team\/review」未找到本地安装文件/).waitFor();
+  await page.locator('.ap').screenshot({ path: 'artifacts/packages-opencode-missing.png' });
+  const scopedDir = join(homeDir, '.cache/opencode/npm/@team/review@latest/100/node_modules/@team/review');
+  await mkdir(scopedDir, { recursive: true });
+  await writeFile(join(scopedDir, 'package.json'), JSON.stringify({ name: '@team/review', version: '2.0.0' }));
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await row('@team/review').locator('.ap-row-toggle').click();
+  assert.equal(await page.locator('.ap-plugin-errors').count(), 0);
+  assert.match(await row('@team/review').locator('.ap-plugin-detail').innerText(), /2\.0\.0/);
+  const localAgents = row('@vectorize-io/hindsight-coding-agents');
+  await localAgents.locator('.ap-row-toggle').click();
+  assert.match(await localAgents.locator('.ap-plugin-detail').innerText(), /0\.9\.1/);
+  await page.locator('.ap').screenshot({ path: 'artifacts/packages-opencode-scoped.png' });
   await row('local-review').getByRole('button', { name: 'local-review', exact: true }).click();
   assert.match(await row('local-review').innerText(), /本地扩展/);
   await page.setViewportSize({ width: 390, height: 900 });

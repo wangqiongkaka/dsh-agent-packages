@@ -74,7 +74,7 @@ export function PluginsView({ ctx }) {
         </div>
         {multi ? <MatrixCells ariaLabel={`${row.name} 各端安装情况`} cells={pluginCells(row, picked, supported)} /> : <span />}
         {open && (
-          <div id={key} className="ap-row-detail ap-plugin-details">
+          <div id={key} className="ap-row-detail ap-resource-details ap-plugin-details">
             {picked.filter(h => row.harnesses[h]).map(h => (
               <PluginDetail key={h} id={h} entry={row.harnesses[h]} multi={multi} />
             ))}

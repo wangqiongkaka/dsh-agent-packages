@@ -39,11 +39,11 @@ function SkillSync({ ctx, row, onClose }) {
   );
 }
 
-function entryLabel(entry) {
-  if (!entry) return '没有';
-  if (entry.broken) return `失效软链 · ${entry.path}`;
-  if (entry.plugin) return `${skillOriginLabel(entry)} · ${entry.path}`;
-  return entry.isSymlink ? `软链 → ${entry.real}` : `${entry.isFile ? '文件' : '实体目录'} ${entry.path}`;
+function entryInfo(entry) {
+  if (entry.broken) return { origin: '失效软链', path: entry.path, separator: ' · ' };
+  if (entry.plugin) return { origin: skillOriginLabel(entry), path: entry.path, separator: ' · ' };
+  if (entry.isSymlink) return { origin: '软链', path: entry.real, separator: ' → ' };
+  return { origin: entry.isFile ? '文件' : '实体目录', path: entry.path, separator: ' ' };
 }
 
 function dependentHarnesses(row, harness) {
@@ -104,11 +104,12 @@ export function SkillsView({ ctx }) {
             cells={picked.map(h => {
               const entry = row.harnesses[h];
               if (!entry) return { harnessId: h, inert: true, label: `${harnessLabel(h)}：没有` };
+              const { origin, separator, path } = entryInfo(entry);
               return {
                 harnessId: h,
                 on: true,
                 status: entry.broken ? 'failed' : 'installed',
-                label: `${harnessLabel(h)}：${entryLabel(entry)}`,
+                label: `${harnessLabel(h)}：${origin}${separator}${path}`,
                 hint: entry.broken ? '点击删除失效软链' : '点击移除',
                 disabledReason: entry.plugin ? (entry.shared ? `来自${skillOriginLabel(entry)}，请直接在该目录管理` : `由插件 ${entry.plugin} 提供，请在该端管理插件`) : '',
                 busy: pendingKey === `skill:${row.name}:${h}`,
@@ -145,14 +146,20 @@ export function SkillsView({ ctx }) {
           </div>
         )}
         {open && (
-          <ul id={detailId} className="ap-row-detail ap-mini-list ap-detail-harness">
-            {picked.map(h => (
-              <li key={h}>
-                <span className="ap-detail-name">{harnessLabel(h)}</span>
-                <span className="ap-detail-state">{entryLabel(row.harnesses[h])}</span>
-              </li>
-            ))}
-          </ul>
+          <div id={detailId} className="ap-row-detail ap-resource-details">
+            {picked.filter(h => row.harnesses[h]).map(h => {
+              const { origin, path } = entryInfo(row.harnesses[h]);
+              return (
+                <section key={h} aria-label={harnessLabel(h)}>
+                  <h4>
+                    <strong>{harnessLabel(h)}</strong>
+                    <span className={row.harnesses[h].broken ? 'ap-badge ap-badge-warn' : undefined}>{origin}</span>
+                  </h4>
+                  <p className="ap-help"><code>{path}</code></p>
+                </section>
+              );
+            })}
+          </div>
         )}
       </article>
     );
