@@ -1,15 +1,14 @@
 import { readFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { harnessPath, harnessIds, harnessKind, HARNESS_META } from './shared.mjs';
-import { readPluginState } from './plugins.mjs';
 import { readJsonConfig } from './config-editors.mjs';
 import { writeFileAtomic } from './store.mjs';
 
 // 各端的 hooks：用户级配置文件 + 各端已启用插件自带的 hooks；不跨端对比（各端事件名与命令都不同）。
 // 只有用户级配置可以增删改，插件自带的只读（写进插件目录会在插件更新时丢失）
 
-async function readJson(file) {
-  try { return JSON.parse(await readFile(file, 'utf8')); } catch { return null; }
+async function readJson(file, read) {
+  try { return JSON.parse((await read(file, 'utf8')).replace(/^\uFEFF/, '')); } catch { return null; }
 }
 
 const isObj = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -52,40 +51,6 @@ export function flattenHooks(events, base, { editable = false, group = null } = 
   return out;
 }
 
-// 插件的 hooks 来源：清单里的 hooks 字段（文件路径、路径数组或直接写在清单里），没有时用默认文件
-async function pluginHookSources(dir, manifests, defaults) {
-  for (const rel of manifests) {
-    const declared = (await readJson(join(dir, ...rel)))?.hooks;
-    if (declared == null) continue;
-    if (isObj(declared)) return [{ data: declared, file: join(dir, ...rel) }];
-    const files = (Array.isArray(declared) ? declared : [declared]).filter(item => typeof item === 'string').map(item => resolve(dir, item));
-    const sources = [];
-    for (const file of files) {
-      const data = await readJson(file);
-      if (data) sources.push({ data, file });
-    }
-    return sources;
-  }
-  const sources = [];
-  for (const rel of defaults) {
-    const data = await readJson(join(dir, rel));
-    if (data) sources.push({ data, file: join(dir, rel) });
-  }
-  return sources;
-}
-
-// shortcut: Antigravity 插件的 hooks 位置按根目录 hooks.json 与 hooks/hooks.json 推断，agy 文档明确后再校准
-const PLUGIN_MANIFESTS = {
-  'claude-code': [['.claude-plugin', 'plugin.json']],
-  codex: [['.codex-plugin', 'plugin.json'], ['.claude-plugin', 'plugin.json']],
-  antigravity: [['plugin.json']],
-};
-const PLUGIN_DEFAULTS = {
-  'claude-code': ['hooks/hooks.json'],
-  codex: ['hooks/hooks.json'],
-  antigravity: ['hooks.json', 'hooks/hooks.json'],
-};
-
 // 各端用户级 hooks 文件；DSH 原生由官方桥接插件 @deepseek-ai/dsh-hooks-claude-code 读 <DSH_HOME>/hooks.json（Claude Code 格式，启动时读一次）
 export function hooksFiles(harnessPaths) {
   const files = {
@@ -102,23 +67,19 @@ export function hooksFiles(harnessPaths) {
 }
 
 // { 端: [{ event, matcher, type, command, timeout, source, file }] }
-export async function listHooks(harnessPaths) {
+export async function listHooks(harnessPaths, plugins, read = readFile) {
   const files = hooksFiles(harnessPaths);
   const result = Object.fromEntries(harnessIds(harnessPaths).map(h => [h, []]));
   for (const id of harnessIds(harnessPaths).filter(id => id !== 'antigravity' && files[id])) {
-    result[id].push(...flattenHooks(eventsOf(await readJson(files[id])), { source: '用户配置', file: files[id] }, { editable: true }));
+    result[id].push(...flattenHooks(eventsOf(await readJson(files[id], read)), { source: '用户配置', file: files[id] }, { editable: true }));
   }
   // Antigravity 的 hooks.json 外层多一级来源名（如 coding-agents、impeccable）
-  for (const [name, events] of Object.entries((result.antigravity ? await readJson(files.antigravity) : null) ?? {})) {
+  for (const [name, events] of Object.entries((result.antigravity ? await readJson(files.antigravity, read) : null) ?? {})) {
     if (isObj(events)) result.antigravity.push(...flattenHooks(eventsOf(events), { source: name, file: files.antigravity }, { editable: true, group: name }));
   }
-  const state = await readPluginState(harnessPaths);
-  for (const harnessId of Object.keys(state)) {
-    for (const plugin of state[harnessId].plugins) {
-      if (!plugin.enabled || !plugin.installPath) continue;
-      for (const { data, file } of await pluginHookSources(plugin.installPath, PLUGIN_MANIFESTS[harnessKind(harnessPaths, harnessId)], PLUGIN_DEFAULTS[harnessKind(harnessPaths, harnessId)])) {
-        result[harnessId].push(...flattenHooks(eventsOf(data), { source: `插件 ${plugin.name}`, file }));
-      }
+  for (const [id, resultForHarness] of Object.entries(plugins)) {
+    for (const plugin of resultForHarness.plugins) {
+      if (plugin.enabled && plugin.hooks) result[id].push(...plugin.hooks);
     }
   }
   return result;

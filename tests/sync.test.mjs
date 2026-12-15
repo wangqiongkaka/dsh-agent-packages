@@ -408,7 +408,7 @@ async function seedPlugins(homeDir, claudeDir) {
   const tidyDir = join(claudeDir, 'plugins', 'cache', 'tools', 'tidy', '1.0.0');
   await mkdir(tidyDir, { recursive: true });
   await writeFile(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'tidy@tools': [{ scope: 'user', version: '1.0.0', installPath: tidyDir }] } }));
-  await mkdir(join(homeDir, '.codex'), { recursive: true });
+  await mkdir(join(homeDir, '.codex/plugins/cache/openai-bundled/browser/1.0.0'), { recursive: true });
   await writeFile(join(homeDir, '.codex', 'config.toml'), '[plugins."browser@openai-bundled"]\nenabled = true\n');
   const agyTidy = join(homeDir, '.gemini', 'config', 'plugins', 'tidy');
   await mkdir(agyTidy, { recursive: true });
@@ -680,6 +680,7 @@ test('dsh-harness-provider 显式配置 codexConfigDir：优先于 CODEX_HOME，
   await makeSkill(join(codexWork, 'skills'), 'work-skill');
   await makeSkill(join(envCodexDir, 'skills'), 'env-skill');
   await makeSkill(join(defaultCodexDir, 'skills'), 'default-skill');
+  await mkdir(join(codexWork, 'plugins/cache/tools/work-plugin/local'), { recursive: true });
   await writeFile(join(codexWork, 'config.toml'), '[mcp_servers.work-mcp]\ncommand = "node"\nargs = ["work.js"]\n\n[plugins."work-plugin@tools"]\nenabled = true\n');
   await writeFile(join(defaultCodexDir, 'config.toml'), '[mcp_servers.default-mcp]\ncommand = "node"\n\n[plugins."default-plugin@tools"]\nenabled = true\n');
   await writeFile(join(codexWork, 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'work-stop' }] }] } }));

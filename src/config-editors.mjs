@@ -64,10 +64,10 @@ export async function removeJsonMcpServer(filePath, serverKey, options = {}) {
 
 // ── TOML 保留格式局部编辑器（Codex ~/.codex/config.toml）────────────────────────────────────────────
 
-export async function readCodexMcpServers(filePath) {
+export async function readCodexMcpServers(filePath, read = readFile) {
   let content;
   try {
-    content = await readFile(filePath, 'utf8');
+    content = await read(filePath, 'utf8');
   } catch (error) {
     if (error?.code === 'ENOENT') return {};
     throw new Error(`读取 Codex 配置失败（${filePath}）：${error.message}`);

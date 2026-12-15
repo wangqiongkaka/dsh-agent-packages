@@ -2,18 +2,46 @@ import { MatrixCells, Matrix, MatrixGroup, RowMeta, RowToggle, harnessLabel } fr
 
 // 插件由各端原生命令手工安装（各家插件框架不一致，难以做到所有端都兼容），这里只读取各端记录展示
 const resourceType = entry => entry?.type === 'package' ? '资源包' : entry?.type === 'extension' ? '本地扩展' : '';
-function versionText(row, picked) {
-  if (picked.length === 1) return row.harnesses[picked[0]]?.version || '';
-  return picked.filter(h => row.harnesses[h])
-    .map(h => `${harnessLabel(h)}${row.harnesses[h].version ? ` ${row.harnesses[h].version}` : ''}`)
-    .join(' · ');
+function PluginDetail({ id, entry, multi }) {
+  const type = resourceType(entry);
+  const status = entry.enabled == null
+    ? (type ? '未记录启用状态' : '启用状态未知')
+    : entry.enabled ? '已启用' : '已停用';
+  const contents = [['Skills', entry.skills], ['Hooks', entry.hooks], ['MCP', entry.mcpServers]]
+    .filter(([, names]) => names?.length);
+  return (
+    <section className="ap-plugin-detail" aria-label={harnessLabel(id)}>
+      <h4>
+        <strong>{harnessLabel(id)}</strong>
+        <span>{entry.version || '未记录版本'}</span>
+        <span className={entry.enabled === false ? 'ap-plugin-disabled' : undefined}>{status}</span>
+        {multi && type && <span>{type}</span>}
+      </h4>
+      {contents.length > 0 && (
+        <dl>
+          {contents.map(([label, names]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{names.map(name => <code key={name}>{name}</code>)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {type ? (
+        <p className="ap-help">
+          {entry.source !== entry.installPath && <><code>{entry.source}</code><br /></>}
+          <code>{entry.installPath}</code>
+        </p>
+      ) : !contents.length && <p className="ap-help">未发现可展示的 Skills、Hooks 或 MCP。</p>}
+    </section>
+  );
 }
 
 function pluginCells(row, picked, supported) {
   return picked.map(h => {
     const entry = row.harnesses[h];
     const text = entry ? `已安装${entry.version ? ` ${entry.version}` : ''}${resourceType(entry) ? `（${resourceType(entry)}）` : ''}` : supported.has(h) ? '未安装' : '没有插件机制';
-    return { harnessId: h, status: entry ? 'installed' : 'none', label: `${harnessLabel(h)}：${text}` };
+    return { harnessId: h, status: entry ? 'installed' : 'none', label: `${harnessLabel(h)}：${text}${entry?.enabled === false ? '，已停用' : ''}` };
   });
 }
 
@@ -46,14 +74,9 @@ export function PluginsView({ ctx }) {
         </div>
         {multi ? <MatrixCells ariaLabel={`${row.name} 各端安装情况`} cells={pluginCells(row, picked, supported)} /> : <span />}
         {open && (
-          <div id={key} className="ap-row-detail">
-            {versionText(row, picked) || '已安装，未记录版本'}
-            {picked.filter(h => resourceType(row.harnesses[h])).map(h => (
-              <p key={h} className="ap-help">
-                {harnessLabel(h)} · {resourceType(row.harnesses[h])}
-                {row.harnesses[h].source !== row.harnesses[h].installPath && <> · <code>{row.harnesses[h].source}</code></>}<br />
-                <code>{row.harnesses[h].installPath}</code>
-              </p>
+          <div id={key} className="ap-row-detail ap-plugin-details">
+            {picked.filter(h => row.harnesses[h]).map(h => (
+              <PluginDetail key={h} id={h} entry={row.harnesses[h]} multi={multi} />
             ))}
           </div>
         )}
@@ -64,7 +87,7 @@ export function PluginsView({ ctx }) {
   return (
     <>
       {errors.length > 0 && (
-        <ul className="ap-read-errors" role="alert">
+        <ul className="ap-read-errors ap-plugin-errors" role="alert">
           {errors.map(([h, message]) => <li key={h}><span><span className="ap-badge ap-badge-err" style={{ marginRight: 8 }}>{harnessLabel(h)}</span>{message}</span></li>)}
         </ul>
       )}

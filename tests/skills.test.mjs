@@ -4,7 +4,6 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFil
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { resolveCodexPaths, resolveHarnessPaths } from '../src/constants.mjs';
-import { pluginSkillDirs } from '../src/plugins.mjs';
 import { listSkills, removeSkill, syncSkill } from '../src/skills.mjs';
 import { dshSkillSources, readDshSkillConfigs } from '../src/dsh-skills.mjs';
 import { PackageManagerService } from '../src/service.mjs';
@@ -27,7 +26,7 @@ async function setup(t) {
     await file(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: 测试 Skill\n---\n`);
     return dir;
   };
-  const scan = async () => listSkills(paths, await pluginSkillDirs(paths));
+  const scan = async () => listSkills(paths);
   return { home, paths, file, json, skill, scan, trashDir: join(home, 'trash') };
 }
 

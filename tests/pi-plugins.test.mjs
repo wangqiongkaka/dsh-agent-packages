@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveHarnessPaths } from '../src/constants.mjs';
-import { listPlugins, pluginSkillDirs } from '../src/plugins.mjs';
+import { discoverPlugins, listPlugins } from '../src/plugins.mjs';
 import { listHooks } from '../src/hooks.mjs';
 
 for (const key of ['OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME']) delete process.env[key];
@@ -42,8 +42,7 @@ test('Pi 插件：Git 资源包并入同名行，读取安装版本而非配置 
   assert.match(rows[0].harnesses.pi.source, /github.com\/DietrichGebert\/ponytail/);
   assert.equal(rows[0].harnesses['claude-code'].version, '5.3.2');
   assert.deepEqual(result.errors, {});
-  assert.deepEqual((await listHooks(paths)).pi, [], '不把 Pi 包中的 Claude hooks 当成 Pi hooks');
-  assert.equal((await pluginSkillDirs(paths)).pi, undefined, 'Pi Skills 独立解析全局配置与资源包，不混入三端插件清单');
+  assert.deepEqual((await listHooks(paths, await discoverPlugins(paths))).pi, [], '不把 Pi 包中的 Claude hooks 当成 Pi hooks');
   assert.equal(await readFile(settingsFile, 'utf8'), before, '扫描不写回配置');
 });
 

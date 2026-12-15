@@ -82,15 +82,27 @@ try {
   }, null, 2) + '\n');
 
   // —— 插件（各端手工安装，页面只读）：Claude 装了 tidy@tools，Antigravity 装了同名 tidy，Codex 装了内置的 browser
+  await mkdir(join(codexDir, 'plugins/cache/openai-bundled/browser/1.0.0'), { recursive: true });
+  await mkdir(join(codexDir, 'plugins/cache/ponytail/ponytail/5.3.3'), { recursive: true });
   const tidyDir = join(claudeDir, 'plugins', 'cache', 'tools', 'tidy', '1.0.0');
   await mkdir(tidyDir, { recursive: true });
   await makeSkill(join(tidyDir, 'skills'), 'tidy-helper');
+  await writeFile(join(tidyDir, '.mcp.json'), JSON.stringify({ mcpServers: {
+    'tidy-lint': { command: 'node', env: { SECRET: 'do-not-expose' } },
+    'tidy-format': { command: 'node' },
+  } }));
   await writeFile(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: {
     'tidy@tools': [{ scope: 'user', version: '1.0.0', installPath: tidyDir }],
     'ponytail@ponytail': [{ scope: 'user', version: '5.3.3' }],
   } }));
   await mkdir(join(agyDir, 'plugins', 'tidy'), { recursive: true });
   await writeFile(join(agyDir, 'plugins', 'tidy', 'plugin.json'), '{"name":"tidy","version":"1.0.1"}');
+  await writeFile(join(agyDir, 'config.json'), JSON.stringify({ plugins: { tidy: { enabled: false } } }));
+  await writeFile(join(agyDir, 'plugins', 'tidy', 'hooks.json'), JSON.stringify({ hooks: { PreInvocation: [{ command: 'do-not-expose' }] } }));
+  await makeSkill(join(agyDir, 'plugins', 'tidy', 'skills'), 'tidy-review');
+  await writeFile(join(agyDir, 'plugins', 'tidy', 'mcp_config.json'), JSON.stringify({ mcpServers: {
+    'tidy-review-workspace-configuration-and-formatting': { command: 'do-not-expose' },
+  } }));
   await mkdir(join(agyDir, 'plugins', 'ponytail'), { recursive: true });
   await writeFile(join(agyDir, 'plugins', 'ponytail', 'plugin.json'), '{"name":"ponytail","version":"5.3.3"}');
   const piDir = join(homeDir, '.pi', 'agent');
@@ -546,19 +558,53 @@ try {
   await row('playwright').locator('.ap-confirm').getByRole('button', { name: '取消' }).click();
   await pickAll();
 
+  const checkPluginOverflow = async target => {
+    const scroller = target.locator('.ap-matrix-scroll');
+    const detail = target.locator('.ap-plugin-details').filter({ hasText: 'tidy-review' });
+    await detail.waitFor();
+    const before = await detail.boundingBox();
+    await scroller.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+    await waitForMatrixSync(target);
+    assert.ok(await scroller.evaluate(el => el.scrollLeft > 0));
+    const after = await detail.boundingBox();
+    assert.ok(Math.abs(before.x - after.x) < 1 && after.x >= 0 && after.x + after.width <= target.viewportSize().width,
+      '横向滚动端列时，插件详情保持在可见面板内');
+    await scroller.evaluate(el => { el.scrollLeft = 0; });
+    await waitForMatrixSync(target);
+  };
+
   // 3. 插件：只读，状态格展示各端安装情况；没有开关、市场分组和「添加市场」
   await page.getByRole('tab', { name: /插件/ }).click();
-  // 单端：行下方只写该端版本；DSH 原生没有插件机制
+  // 单端仅展示该端的本地资源；停用项可查，不向全局列表提供资源。
   await pickOnly('Antigravity');
   assert.doesNotMatch(await row('tidy').innerText(), /1\.0\.1/);
   await row('tidy').getByRole('button').click();
-  assert.equal(await row('tidy').locator('.ap-row-detail').innerText(), '1.0.1');
+  const agyDetail = row('tidy').getByRole('region', { name: 'Antigravity', exact: true });
+  assert.match(await agyDetail.innerText(), /1\.0\.1/);
+  assert.match(await agyDetail.innerText(), /已停用/);
+  assert.match(await agyDetail.innerText(), /PreInvocation/);
+  assert.match(await agyDetail.innerText(), /tidy-review-workspace/);
+  assert.doesNotMatch(await row('tidy').innerText(), /tidy-helper|do-not-expose/);
   await pickOnly('DSH 原生');
   await page.getByText('DSH 原生 没有插件机制。').waitFor();
   await pickAll();
   const tidy = row('tidy');
   await tidy.waitFor();
-  assert.match(await tidy.innerText(), /Claude Code 1\.0\.0 · Antigravity 1\.0\.1/);
+  const claudeDetail = tidy.getByRole('region', { name: 'Claude Code', exact: true });
+  assert.match(await claudeDetail.innerText(), /1\.0\.0/);
+  assert.match(await claudeDetail.innerText(), /已启用/);
+  assert.match(await claudeDetail.innerText(), /tidy-helper/);
+  assert.match(await claudeDetail.innerText(), /tidy-lint/);
+  assert.doesNotMatch(await claudeDetail.innerText(), /tidy-review|do-not-expose/);
+  assert.equal(await tidy.locator('.ap-plugin-detail').count(), 2);
+  for (const width of [1360, 585, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const detail = tidy.locator('.ap-plugin-details');
+    assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), `插件详情 ${width}px 应在面板内换行`);
+    if (width === 390) await checkPluginOverflow(page);
+    await page.locator('.ap').screenshot({ path: `artifacts/packages-plugin-details-${width}.png` });
+  }
+  await page.setViewportSize({ width: 1360, height: 1000 });
   assert.equal(await tidy.getByRole('switch').count(), 0, '插件格只读');
   assert.equal(await tidy.getByRole('img', { name: 'Claude Code：已安装 1.0.0' }).count(), 1);
   assert.equal(await tidy.getByRole('img', { name: 'Codex：未安装' }).count(), 1);
@@ -568,8 +614,27 @@ try {
   assert.equal(await page.locator('.ap-pkg-card', { hasText: 'ponytail' }).count(), 1, 'Pi Ponytail 与其他端合并同一行');
   assert.equal(await row('ponytail').getByRole('img', { name: 'Pi：已安装 5.3.3（资源包）', exact: true }).count(), 1);
   await page.locator('.ap-matrix-frame').screenshot({ path: 'artifacts/packages-pi-plugins-matrix.png' });
+  const codexFile = join(codexDir, 'config.toml');
+  const savedConfig = await readFile(codexFile, 'utf8');
+  await writeFile(codexFile, savedConfig + '\n[plugins."missing@tools"]\nenabled = true\n');
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await page.locator('.ap-plugin-errors').getByText(/missing@tools/).waitFor();
+  assert.equal(await page.locator('.ap-pkg-card', { hasText: 'missing' }).count(), 0);
+  await page.setViewportSize({ width: 585, height: 1000 });
+  await page.locator('.ap').screenshot({ path: 'artifacts/packages-plugin-missing.png' });
+  await mkdir(join(codexDir, 'plugins/cache/tools/missing/local'), { recursive: true });
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await row('missing').waitFor();
+  assert.equal(await page.locator('.ap-plugin-errors').count(), 0);
+  await writeFile(codexFile, savedConfig);
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await row('missing').waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 1360, height: 1000 });
   await pickOnly('Pi');
   assert.equal(await row('ponytail').locator('.ap-row-meta').innerText(), '资源包');
+  await row('ponytail').getByRole('button').click();
+  assert.match(await row('ponytail').locator('.ap-row-detail').innerText(), /pi-package-skill/);
+  await row('ponytail').getByRole('button').click();
   assert.equal(await page.locator('.ap-pkg-card').count(), 2, 'Pi 单端列出资源包及本地扩展');
   await row('hindsight-coding-agents').getByRole('button').click();
   assert.match(await row('hindsight-coding-agents').innerText(), /本地扩展/);
@@ -1247,6 +1312,11 @@ try {
     await mobilePage.locator('.ap-paths-btn').click();
     await mobilePage.getByLabel('全部', { exact: true }).check();
     await mobilePage.keyboard.press('Escape');
+    await mobilePage.getByRole('tab', { name: /插件/ }).click();
+    await mobilePage.getByRole('button', { name: 'tidy', exact: true }).click();
+    await checkPluginOverflow(mobilePage);
+    await mobilePage.locator('.ap-plugin-details').screenshot({ path: 'artifacts/packages-plugin-details-webkit.png' });
+    await mobilePage.getByRole('button', { name: 'tidy', exact: true }).click();
     await checkMobilePinnedColumns(mobilePage, 'webkit');
     await checkStickyHeaders(mobilePage, 'webkit');
   } finally {

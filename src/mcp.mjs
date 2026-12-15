@@ -130,15 +130,15 @@ export async function removeDshMcpServer(target, key) {
   return changed;
 }
 
-async function readServers(target) {
-  if (target.mcpFormat === 'jsonc-opencode') return readOpenCodeMcp(target);
+async function readServers(target, read) {
+  if (target.mcpFormat === 'jsonc-opencode') return readOpenCodeMcp(target, read);
   if (target.mcpFormat === 'yaml-dsh') {
     // 全局补丁在前、profile 补丁在后；同名时后者覆盖（DSH 本身会让后加载的同名服务器报错）
     const merged = {};
     for (const file of target.mcpReadFiles) Object.assign(merged, await readDshMcpServers(file));
     return merged;
   }
-  return target.mcpFormat === 'toml' ? readCodexMcpServers(target.mcpFile) : readJsonMcpServers(target.mcpFile);
+  return target.mcpFormat === 'toml' ? readCodexMcpServers(target.mcpFile, read) : readJsonMcpServers(target.mcpFile);
 }
 
 // 一致性只比较变量名，不比较变量值：同一个变量按端取不同的值（如 HINDSIGHT_MCP_HARNESS）是有意为之
@@ -148,12 +148,12 @@ const specKey = spec => JSON.stringify({
   headers: Object.fromEntries(Object.entries(spec.headers).sort()),
 });
 
-export async function listMcp(harnessPaths) {
+export async function listMcp(harnessPaths, read) {
   const rows = new Map();
   const errors = {};
   for (const harnessId of mcpHarnesses(harnessPaths)) {
     let servers = {};
-    try { servers = await readServers(harnessPath(harnessPaths, harnessId)); } catch (error) {
+    try { servers = await readServers(harnessPath(harnessPaths, harnessId), read); } catch (error) {
       errors[harnessId] = error.message;
     }
     for (const [key, raw] of Object.entries(servers ?? {})) {

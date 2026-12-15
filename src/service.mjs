@@ -5,7 +5,7 @@ import { MODELED_KEYS } from './mcp-render.mjs';
 import { defaultExecFile } from './cli.mjs';
 import { listSkills, removeSkill, syncSkill } from './skills.mjs';
 import { listMcp, mcpHarnesses, removeMcp, saveMcp } from './mcp.mjs';
-import { listPlugins, pluginSkillDirs } from './plugins.mjs';
+import { discoverPlugins, mergePlugins, snapshotReader, supportsPlugins } from './plugins.mjs';
 import { hooksFiles, listHooks, removeHook, saveHook } from './hooks.mjs';
 import {
   InstructionsStore,
@@ -139,12 +139,13 @@ export class PackageManagerService {
   async state() {
     const paths = await this.currentHarnessPaths();
     const hookFiles = hooksFiles(paths);
-    const [skills, mcp, plugins, hooks, instructions] = await Promise.all([
-      pluginSkillDirs(paths).then(dirs => listSkills(paths, dirs)),
-      listMcp(paths),
-      // 插件由各端原生命令手工安装，这里只读取各端记录
-      listPlugins(paths),
-      listHooks(paths),
+    const read = snapshotReader();
+    const plugins = discoverPlugins(paths, { read });
+    const [skills, mcp, pluginRows, hooks, instructions] = await Promise.all([
+      plugins.then(state => listSkills(paths, state, read)),
+      listMcp(paths, read),
+      plugins.then(mergePlugins),
+      plugins.then(state => listHooks(paths, state, read)),
       buildInstructionsState({ store: this.instructionsStore, harnessPaths: paths }),
     ]);
     return {
@@ -159,7 +160,7 @@ export class PackageManagerService {
         instructionsFile: harnessPath(paths, id).instructionsFile,
         supportsMcp: mcpHarnesses(paths).includes(id),
         // Pi 的资源包与本地扩展只读展示，安装仍由 Pi 管理。
-        supportsPlugins: (harnessMeta(paths, id).kind ?? id) !== 'dsh',
+        supportsPlugins: supportsPlugins(harnessMeta(paths, id).kind ?? id),
         pluginsFile: id === 'pi' ? join(paths.pi.configDir, 'settings.json') : id === 'opencode' ? paths.opencode.mcpReadFiles.join(' + ') : undefined,
         hooksFile: hookFiles[id],
         // 各端插件 CLI 的命令名，提示用户手工安装时用哪个命令；Antigravity 固定为 agy
@@ -180,7 +181,7 @@ export class PackageManagerService {
           }])),
         })),
       },
-      plugins,
+      plugins: pluginRows,
       hooks,
       instructions,
     };
@@ -203,7 +204,7 @@ export class PackageManagerService {
         let steps;
         try {
           const harnessPaths = await currentPaths();
-          ({ steps } = await syncSkill({ harnessPaths, pluginDirs: await pluginSkillDirs(harnessPaths), name: input.name, harnesses: input.harnesses }));
+          ({ steps } = await syncSkill({ harnessPaths, name: input.name, harnesses: input.harnesses }));
         } catch (error) {
           throw new HttpError(400, error.message);
         }
@@ -218,7 +219,7 @@ export class PackageManagerService {
         const harness = harnessOf(input.harness);
         try {
           const harnessPaths = await currentPaths();
-          const { detail } = await removeSkill({ harnessPaths, pluginDirs: await pluginSkillDirs(harnessPaths), name: input.name, harness, trashDir: join(this.root, 'trash') });
+          const { detail } = await removeSkill({ harnessPaths, name: input.name, harness, trashDir: join(this.root, 'trash') });
           return done(detail, [{ harness, status: 'ok', detail }]);
         } catch (error) {
           return done(`「${input.name}」在 ${label(harness)} 未变更：${error.message}`, [{ harness, status: 'error', detail: error.message }], false);
