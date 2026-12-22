@@ -1098,6 +1098,53 @@ try {
   await page.getByRole('group', { name: '预览的端' }).getByRole('button', { name: '工作 Codex', exact: true }).click();
   await page.screenshot({ path: 'artifacts/packages-custom-rules.png', fullPage: true });
 
+  // 与 Claude Code 共用 CLAUDE.md 的端：并成一列、一个预览标签，纳管不改文件，开关整组生效。
+  const separateHarnesses = customHarnesses;
+  await page.setViewportSize({ width: 1360, height: 900 });
+  const reloadRules = async () => {
+    await page.getByRole('tab', { name: /Skills/ }).click();
+    await Promise.all([
+      page.waitForResponse(res => res.url().includes('/api/dsh-agent-packages')),
+      page.getByRole('button', { name: '刷新', exact: true }).click(),
+    ]);
+    await page.getByRole('tab', { name: /规则/ }).click();
+  };
+  customHarnesses = [...separateHarnesses, { id: 'agentone', label: 'AgentOne', kind: 'claude-code', command: 'aione' }];
+  const sharedFile = join(claudeDir, 'CLAUDE.md');
+  const sharedBefore = '# Claude 规则\n';
+  await writeFile(sharedFile, sharedBefore);
+  await reloadRules();
+  await page.locator('.ap-col-head .is-shared').waitFor();
+  assert.equal(await page.locator('.ap-col-head .ap-cell').count(), 8, '9 端共 8 个文件，规则页 8 列');
+  assert.equal(await page.locator('.ap-col-head .is-shared').getAttribute('title'), 'Claude Code、AgentOne');
+  assert.equal(await page.locator('.ap-col-head .is-shared .ap-col-short').evaluateAll(els => els.every(el => el.scrollWidth <= el.clientWidth)), true, '合并列的端名完整显示');
+  await page.locator('.ap-unmanaged-row', { hasText: 'CLAUDE.md' }).getByRole('button', { name: '纳管' }).click();
+  await page.getByRole('button', { name: '确认纳管' }).click();
+  const sharedRule = page.locator('.ap-rule-row', { hasText: 'Claude Code、AgentOne 现有 CLAUDE.md' });
+  await sharedRule.waitFor();
+  assert.equal(await readFile(sharedFile, 'utf8'), sharedBefore, '纳管后文件内容不变');
+  assert.equal(await page.locator('.ap-unmanaged-row', { hasText: 'CLAUDE.md' }).count(), 0);
+  await page.getByRole('group', { name: '预览的端' }).getByRole('button', { name: 'Claude + AgentOne', exact: true }).click();
+  await page.getByText('Claude Code、AgentOne 共用此文件').waitFor();
+  const dshSwitch = page.locator('.ap-rule-row', { hasText: 'DSH 私有规则' }).getByRole('switch', { name: /^Claude Code、AgentOne：/ });
+  await dshSwitch.click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.ap-rule-row')].find(el => el.textContent.includes('DSH 私有规则')).querySelector('[aria-label^="Claude Code、AgentOne："]').getAttribute('aria-checked') === 'true');
+  assert.match(await readFile(sharedFile, 'utf8'), /DSH 原生私有规则/);
+  for (const width of [1120, 585, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `${width}px 没有整页横向溢出`);
+    await page.screenshot({ path: `artifacts/packages-rules-shared-${width}.png`, fullPage: true });
+  }
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await dshSwitch.click();
+  await page.getByRole('button', { name: '确认移除' }).click();
+  await page.waitForFunction(() => !document.querySelector('.ap-confirm'));
+  await page.waitForFunction(() => [...document.querySelectorAll('.ap-rule-row')].find(el => el.textContent.includes('DSH 私有规则')).querySelector('[aria-label^="Claude Code、AgentOne："]').getAttribute('aria-checked') === 'false');
+  assert.equal(await readFile(sharedFile, 'utf8'), sharedBefore, '关闭后整组移除，不残留');
+  customHarnesses = separateHarnesses;
+  await reloadRules();
+  await page.locator('.ap-col-head .is-shared').waitFor({ state: 'detached' });
+
   // 手机端首、中、尾位置：左右固定列贴住边框，只移动中间端列。
   const checkMobilePinnedColumns = async (target, engine) => {
     for (const width of [390, 320]) {
@@ -1140,7 +1187,7 @@ try {
   // 六端（用户截图场景 + Pi）和十端：首尾滚动、固定操作区与所有视图的列对齐。
   const configuredCustom = [...customHarnesses];
   for (const total of [6, 10]) {
-    customHarnesses = Array.from({ length: total - 6 }, (_, i) => ({ ...configuredCustom[0], id: `extra-${i}`, label: i === 0 ? 'Reclaude' : `测试端 ${i + 1}` }));
+    customHarnesses = Array.from({ length: total - 6 }, (_, i) => ({ ...configuredCustom[0], configDir: join(homeDir, `extra-${i}`), id: `extra-${i}`, label: i === 0 ? 'Reclaude' : `测试端 ${i + 1}` }));
     await page.getByRole('tab', { name: /Skills/ }).click();
     await page.getByRole('button', { name: '刷新', exact: true }).click();
     await page.locator('.ap-paths-btn').click();

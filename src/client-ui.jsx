@@ -157,7 +157,7 @@ export function Matrix({ harnesses, className, children }) {
 }
 
 // 分组标题行与数据行共用三列网格；第一个分组带端名表头，与标题同一行对齐（宽面板显示全称，窄面板显示简称）
-export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_IDS, open, onToggle, action, children }) {
+export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_IDS, membersOf = h => [h], open, onToggle, action, children }) {
   const heading = <>{title}{count != null && <span className="ap-group-count">{count}</span>}</>;
   return (
     <div className="ap-matrix-group">
@@ -176,9 +176,13 @@ export function MatrixGroup({ title, count, labels = false, harnesses = HARNESS_
       {labels ? (
         <div className="ap-cells ap-col-head" aria-hidden="true">
           {harnesses.map(h => (
-            <span key={h} className="ap-cell" title={HARNESS_META[h].label}>
-              <span className="ap-col-full">{HARNESS_META[h].label}</span>
-              <span className="ap-col-short">{HARNESS_SHORT[h]}</span>
+            <span key={h} className={`ap-cell ${membersOf(h).length > 1 ? 'is-shared' : ''}`.trim()} title={membersOf(h).map(harnessLabel).join('、')}>
+              {membersOf(h).map(m => (
+                <span key={m} className="ap-col-name">
+                  <span className="ap-col-full">{harnessLabel(m)}</span>
+                  <span className="ap-col-short">{HARNESS_SHORT[m]}</span>
+                </span>
+              ))}
             </span>
           ))}
         </div>
@@ -202,7 +206,7 @@ export function MatrixCells({ cells, ariaLabel }) {
         >
           <Glyph status={cell.status} />
           {cell.caption && <span className="ap-cell-caption">{cell.caption}</span>}
-          <span className="ap-cell-label" aria-hidden="true">{HARNESS_SHORT[cell.harnessId]}</span>
+          <span className="ap-cell-label" aria-hidden="true">{cell.short ?? HARNESS_SHORT[cell.harnessId]}</span>
         </span>
       ))}
     </div>
@@ -219,7 +223,7 @@ export function ToggleCells({ cells, ariaLabel, disabled }) {
           return (
             <span key={cell.harnessId} role="img" className="ap-cell ap-cell-static is-none" aria-label={cell.label} title={cell.label}>
               <Glyph status="none" />
-              <span className="ap-cell-label" aria-hidden="true">{HARNESS_SHORT[cell.harnessId]}</span>
+              <span className="ap-cell-label" aria-hidden="true">{cell.short ?? HARNESS_SHORT[cell.harnessId]}</span>
             </span>
           );
         }
@@ -239,7 +243,7 @@ export function ToggleCells({ cells, ariaLabel, disabled }) {
             onClick={() => cell.onToggle(!cell.on)}
           >
             <Glyph status={glyph} />
-            <span className="ap-cell-label" aria-hidden="true">{HARNESS_SHORT[cell.harnessId]}</span>
+            <span className="ap-cell-label" aria-hidden="true">{cell.short ?? HARNESS_SHORT[cell.harnessId]}</span>
           </button>
         );
       })}

@@ -11,6 +11,9 @@ import {
   InstructionsStore,
   buildInstructionsState,
   importInstructionFromHarness,
+  instructionMembers,
+  normalizeSnippets,
+  shareSnippets,
   syncInstructions,
 } from './instructions.mjs';
 import { HttpError } from './http.mjs';
@@ -268,10 +271,11 @@ export class PackageManagerService {
 
       case 'rules.save': {
         if (!Array.isArray(input.snippets)) throw new HttpError(400, '缺少 snippets 数组');
-        const before = (await this.instructionsStore.readSnippets()).snippets;
-        const saved = await this.instructionsStore.writeSnippets(input.snippets);
-        // 只写拼接结果因本次保存而变化的端；没有开启片段的端保持文件原状
+        const before = shareSnippets((await this.instructionsStore.readSnippets()).snippets, paths);
+        const saved = await this.instructionsStore.writeSnippets(shareSnippets(normalizeSnippets(input.snippets), paths));
+        // 只写拼接结果因本次保存而变化的文件；没有开启片段的端保持文件原状
         const changed = ids.filter(h => {
+          if (instructionMembers(paths, h)[0] !== h) return false;
           const next = composeSnippets(saved, h);
           return next && next !== composeSnippets(before, h);
         });
@@ -279,7 +283,7 @@ export class PackageManagerService {
           ? (await syncInstructions({ store: this.instructionsStore, harnessPaths: await currentPaths(), harnesses: changed })).steps
           : [];
         const errorCount = steps.filter(step => step.status === 'error').length;
-        const labels = changed.map(h => label(h)).join('、');
+        const labels = changed.flatMap(h => instructionMembers(paths, h)).map(label).join('、');
         // saved：片段已存储（草稿可清除）；ok：所有需要写入的端都成功
         return {
           ok: !errorCount,

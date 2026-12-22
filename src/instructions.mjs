@@ -52,6 +52,23 @@ export function normalizeSnippets(list) {
   });
 }
 
+// 与某端写入同一个指令文件的全部端（含自身，按目录顺序）；第一个是代表端，页面列与执行记录都用它。
+// 文件本身是软链时仍是独立的端，写入时按既有规则拆分。
+// shortcut: 只比较配置路径，配置目录本身是软链时识别不到共用；出现这种配置时改为比较父目录 realpath + 文件名
+export function instructionMembers(paths, harnessId) {
+  const file = harnessPath(paths, harnessId).instructionsFile;
+  return harnessIds(paths).filter(id => harnessPath(paths, id).instructionsFile === file);
+}
+
+// 共用文件的端任一开启即全部开启，之后改成独立目录时各端都带着原有片段
+export function shareSnippets(snippets, paths) {
+  const ids = harnessIds(paths);
+  return snippets.map(snippet => ({
+    ...snippet,
+    harnesses: [...new Set(snippet.harnesses.flatMap(id => (ids.includes(id) ? instructionMembers(paths, id) : [id])))],
+  }));
+}
+
 async function readTextIfExists(filePath) {
   try {
     return await readFile(filePath, 'utf8');
@@ -248,9 +265,10 @@ function computeStatus({ enabled, hasSourceContent, fileInfo, composedContent })
 export async function buildInstructionsState({ store, harnessPaths }) {
   // 先读配置：instructions.json 损坏时直接报错，避免后续写入覆盖它
   const config = await store.readConfig();
-  const { snippets, migrated } = await store.readSnippets();
+  const { snippets: stored, migrated } = await store.readSnippets();
+  const snippets = shareSnippets(stored, harnessPaths);
   const harnesses = {};
-  const summary = { enabled: harnessIds(harnessPaths).length, synced: 0, pending: 0, symlink: 0 };
+  const summary = { enabled: harnessIds(harnessPaths).filter(id => instructionMembers(harnessPaths, id)[0] === id).length, synced: 0, pending: 0, symlink: 0 };
 
   for (const harnessId of harnessIds(harnessPaths)) {
     const targetFile = harnessPath(harnessPaths, harnessId).instructionsFile;
@@ -258,7 +276,10 @@ export async function buildInstructionsState({ store, harnessPaths }) {
     const composedContent = composeSnippets(snippets, harnessId);
     const hasSourceContent = Boolean(composedContent);
     const status = computeStatus({ enabled: true, hasSourceContent, fileInfo, composedContent });
-    if (status === 'synced') summary.synced++;
+    const members = instructionMembers(harnessPaths, harnessId);
+    // 汇总按文件计数，共用文件只算一次
+    if (members[0] !== harnessId) { /* 已由代表端计数 */ }
+    else if (status === 'synced') summary.synced++;
     else if (status === 'symlink') {
       summary.symlink++;
       summary.pending++;
@@ -270,6 +291,7 @@ export async function buildInstructionsState({ store, harnessPaths }) {
       label: harnessMeta(harnessPaths, harnessId).label,
       fileName: harnessMeta(harnessPaths, harnessId).instructionsFileName,
       targetFile,
+      members,
       exists: fileInfo.exists,
       isSymlink: fileInfo.isSymlink,
       symlinkTarget: fileInfo.symlinkTarget,
@@ -295,10 +317,12 @@ export async function buildInstructionsState({ store, harnessPaths }) {
 
 export async function syncInstructions({ store, harnessPaths, harnesses: requestedHarnesses, dryRun = false, snippets = null }) {
   const config = await store.readConfig();
-  const list = snippets ? normalizeSnippets(snippets) : (await store.readSnippets()).snippets;
-  const targets = Array.isArray(requestedHarnesses) && requestedHarnesses.length > 0
-    ? [...new Set(requestedHarnesses.filter(id => harnessIds(harnessPaths).includes(id)))]
-    : [...harnessIds(harnessPaths)];
+  const list = shareSnippets(snippets ? normalizeSnippets(snippets) : (await store.readSnippets()).snippets, harnessPaths);
+  const requested = Array.isArray(requestedHarnesses) && requestedHarnesses.length > 0
+    ? requestedHarnesses.filter(id => harnessIds(harnessPaths).includes(id))
+    : harnessIds(harnessPaths);
+  // 共用文件的端只写一次
+  const targets = [...new Set(requested.map(id => instructionMembers(harnessPaths, id)[0]))];
 
   const steps = [];
   const nextConfig = normalizeConfig(config);
@@ -372,12 +396,14 @@ export async function syncInstructions({ store, harnessPaths, harnesses: request
     try {
       // POSIX rename 会原子地用临时普通文件替换软链本身，不会穿透覆盖软链所指向的原文件
       await writeFileAtomic(targetFile, composedContent);
-      nextConfig.harnesses[harnessId] = {
-        ...nextConfig.harnesses[harnessId],
-        enabled: true,
-        lastSyncedAt: new Date().toISOString(),
-        lastSyncedHash: sha256(composedContent),
-      };
+      for (const id of instructionMembers(harnessPaths, harnessId)) {
+        nextConfig.harnesses[id] = {
+          ...nextConfig.harnesses[id],
+          enabled: true,
+          lastSyncedAt: new Date().toISOString(),
+          lastSyncedHash: sha256(composedContent),
+        };
+      }
       configDirty = true;
       steps.push({
         harness: harnessId,

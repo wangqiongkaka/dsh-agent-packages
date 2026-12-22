@@ -60,6 +60,71 @@ test('旧「公共 + 私有」迁移为规则片段：各端拼接结果逐字�
   }
 });
 
+test('共用同一指令文件的端按一个文件处理：状态、写入、纳管与拆分', async t => {
+  const base = await mkdtemp(join(tmpdir(), 'ap-rules-shared-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const homeDir = join(base, 'home');
+  const dshHome = join(homeDir, '.dsh');
+  const root = join(dshHome, 'dsh-agent-packages');
+  const claudeFile = join(homeDir, '.claude', 'CLAUDE.md');
+  const splitDir = join(base, 'agentone');
+  const entry = { id: 'agentone', label: 'AgentOne', kind: 'claude-code', command: 'aione' };
+  let entries = [entry];
+  const service = new PackageManagerService({ root, homeDir, dshHome, customHarnesses: () => entries });
+  await service.init();
+  const both = ['claude-code', 'agentone'];
+
+  // 已有数据只开了 Claude（含一个已移除的端）：两端状态一致，汇总只算一个文件
+  await mkdir(join(homeDir, '.claude'), { recursive: true });
+  await writeFile(claudeFile, 'PUBLIC\n\nFRONTEND\n');
+  const store = new InstructionsStore(root);
+  await store.writeSnippets([
+    { id: 'a', title: '公共', content: 'PUBLIC', harnesses: ['claude-code', 'removed'] },
+    { id: 'b', title: '前端', content: 'FRONTEND', harnesses: ['claude-code'] },
+  ]);
+  const { instructions } = await service.state();
+  for (const id of both) {
+    assert.equal(instructions.harnesses[id].status, 'synced');
+    assert.deepEqual(instructions.harnesses[id].members, both);
+  }
+  assert.deepEqual(instructions.harnesses.codex.members, ['codex']);
+  assert.deepEqual([instructions.summary.enabled, instructions.summary.synced, instructions.summary.pending], [6, 1, 0]);
+
+  // 只点亮其中一端也是整组生效：不会丢掉另一端的片段，只写一次
+  const saved = await service.action({ type: 'rules.save', snippets: [
+    { id: 'a', title: '公共', content: 'PUBLIC', harnesses: ['claude-code', 'removed'] },
+    { id: 'b', title: '前端', content: 'FRONTEND', harnesses: ['claude-code'] },
+    { id: 'c', title: '新增', content: 'NEW', harnesses: ['agentone'] },
+  ] });
+  assert.deepEqual(saved.steps.map(s => [s.harness, s.status]), [['claude-code', 'ok']]);
+  assert.match(saved.message, /Claude Code、AgentOne/);
+  assert.equal(await readFile(claudeFile, 'utf8'), 'PUBLIC\n\nFRONTEND\n\nNEW\n');
+  assert.deepEqual((await store.readSnippets()).snippets.map(s => s.harnesses), [[...both, 'removed'], both, both]);
+
+  // 从非代表端纳管读到的也是共用文件
+  assert.equal((await service.action({ type: 'rules.import', harness: 'agentone' })).content, 'PUBLIC\n\nFRONTEND\n\nNEW\n');
+
+  // 外部修改后同时请求两端：仍只写一次
+  await writeFile(claudeFile, '外部修改\n');
+  assert.equal((await service.state()).instructions.summary.pending, 1);
+  const synced = await service.action({ type: 'rules.sync', harnesses: ['agentone', 'claude-code'] });
+  assert.deepEqual(synced.steps.map(s => s.harness), ['claude-code']);
+
+  // 整组关闭一个片段后不会被另一端带回来
+  const off = await service.action({ type: 'rules.save', snippets: saved.state.instructions.snippets.map(s => (s.id === 'c' ? { ...s, harnesses: [] } : s)) });
+  assert.equal(await readFile(claudeFile, 'utf8'), 'PUBLIC\n\nFRONTEND\n');
+  assert.equal(off.state.instructions.harnesses.agentone.status, 'synced');
+
+  // 之后改成独立目录：拆成两个文件，AgentOne 保留原有片段，写入互不影响
+  entries = [{ ...entry, configDir: splitDir }];
+  const split = (await service.state()).instructions;
+  assert.deepEqual(split.harnesses.agentone.members, ['agentone']);
+  assert.equal(split.harnesses.agentone.status, 'missing');
+  await service.action({ type: 'rules.save', snippets: split.snippets.map(s => (s.id === 'b' ? { ...s, harnesses: ['claude-code'] } : s)) });
+  assert.equal(await readFile(join(splitDir, 'CLAUDE.md'), 'utf8'), 'PUBLIC\n');
+  assert.equal(await readFile(claudeFile, 'utf8'), 'PUBLIC\n\nFRONTEND\n');
+});
+
 test('规则片段端到端：只写变化的端、软链原子拆分、空端不清空、原样导入与损坏配置保护', async t => {
   const base = await mkdtemp(join(tmpdir(), 'ap-rules-'));
   t.after(() => rm(base, { recursive: true, force: true }));

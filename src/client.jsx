@@ -54,7 +54,7 @@ const TABS = [
   { id: 'mcp', label: 'MCP', count: (s, p) => s.mcp.rows.filter(inPicked(p)).length, attention: () => 0 },
   { id: 'hooks', label: 'Hooks', count: (s, p) => p.reduce((sum, h) => sum + (s.hooks[h]?.length ?? 0), 0), attention: () => 0 },
   { id: 'plugins', label: '插件', count: (s, p) => s.plugins.plugins.filter(row => !row.builtin && inPicked(p)(row)).length, attention: () => 0 },
-  { id: 'rules', label: '规则', count: s => s.instructions.snippets.length, attention: s => s.harnesses.map(h => h.id).filter(h => ['modified', 'missing', 'symlink'].includes(s.instructions.harnesses[h].status)).length },
+  { id: 'rules', label: '规则', count: s => s.instructions.snippets.length, attention: s => s.harnesses.map(h => h.id).filter(h => s.instructions.harnesses[h].members[0] === h && ['modified', 'missing', 'symlink'].includes(s.instructions.harnesses[h].status)).length },
 ];
 
 // 工具栏下拉：原生 <details>，点页面别处或按 Esc 收起

@@ -24,18 +24,23 @@ export function RulesView({ ctx, drafts, setDrafts }) {
   const instructions = state.instructions;
   const files = instructions.harnesses;
   const snippets = instructions.snippets;
+  // 每个指令文件一列：共用同一文件的端合并，开关、预览与写入都按整组处理，列 id 为第一个端
+  const columns = HARNESS_IDS.filter(h => files[h].members[0] === h);
+  const membersOf = h => files[h].members;
+  const fileLabel = h => membersOf(h).map(harnessLabel).join('、');
+  const fileShort = h => membersOf(h).map(m => HARNESS_SHORT[m]).join(' + ');
   // 本次写入失败的端：来自本视图最近一次执行记录，下一次写入成功后消失
-  const writeFailed = HARNESS_IDS.filter(h => (log?.steps ?? []).some(step => step.harness === h && isFailedStep(step)));
+  const writeFailed = columns.filter(h => (log?.steps ?? []).some(step => step.harness === h && isFailedStep(step)));
 
   // 保存片段列表：服务端只写拼接结果变化的端；会覆盖某端外部修改时先确认
   const save = (next, key, onSuccess, options) => {
     const exec = () => run({ type: 'rules.save', snippets: next }, key, onSuccess, options);
-    const overwritten = HARNESS_IDS.filter(h => {
+    const overwritten = columns.filter(h => {
       const after = composeSnippets(next, h);
       return after && after !== composeSnippets(snippets, h) && files[h]?.status === 'modified';
     });
     if (!overwritten.length) return void exec();
-    ask('rules-files', `${overwritten.map(h => `${files[h].label} 的 ${files[h].fileName}`).join('、')} 已被外部修改，本次保存会按片段重写并覆盖这些改动。`, '确认保存', exec);
+    ask('rules-files', `${overwritten.map(h => `${fileLabel(h)} 的 ${files[h].fileName}`).join('、')} 已被外部修改，本次保存会按片段重写并覆盖这些改动。`, '确认保存', exec);
   };
   const sync = harnesses => run({ type: 'rules.sync', harnesses }, 'rules.sync');
 
@@ -48,10 +53,10 @@ export function RulesView({ ctx, drafts, setDrafts }) {
 
   const toggleSnippet = (snippet, harness, on) => {
     const next = snippets.map(item => (item.id === snippet.id
-      ? { ...item, harnesses: on ? [...item.harnesses, harness] : item.harnesses.filter(h => h !== harness) }
+      ? { ...item, harnesses: on ? [...item.harnesses, ...membersOf(harness)] : item.harnesses.filter(h => !membersOf(harness).includes(h)) }
       : item));
     if (on) return save(next, `rule:${snippet.id}:${harness}`);
-    ask(`rule:${snippet.id}`, `将从 ${files[harness].label} 的 ${files[harness].fileName} 移除片段「${snippet.title}」并立即写入；该端没有其他开启的片段时文件保持原样。`, '确认移除', () => save(next, `rule:${snippet.id}:${harness}`));
+    ask(`rule:${snippet.id}`, `将从 ${fileLabel(harness)} 的 ${files[harness].fileName} 移除片段「${snippet.title}」并立即写入；该端没有其他开启的片段时文件保持原样。`, '确认移除', () => save(next, `rule:${snippet.id}:${harness}`));
   };
 
   const remove = snippet => ask(
@@ -81,15 +86,15 @@ export function RulesView({ ctx, drafts, setDrafts }) {
       return;
     }
     const next = [
-      ...snippets.map(item => ({ ...item, harnesses: item.harnesses.filter(h => h !== harness) })),
-      { id: `import-${harness}-${Date.now().toString(36)}`, title: `${files[harness].label} 现有 ${files[harness].fileName}`, content: res.content ?? '', harnesses: [harness] },
+      ...snippets.map(item => ({ ...item, harnesses: item.harnesses.filter(h => !membersOf(harness).includes(h)) })),
+      { id: `import-${harness}-${Date.now().toString(36)}`, title: `${fileLabel(harness)} 现有 ${files[harness].fileName}`, content: res.content ?? '', harnesses: [...membersOf(harness)] },
     ];
     setPreviewHarness(harness);
     run({ type: 'rules.save', snippets: next }, `adopt:rules:${harness}`);
   };
   const askAdopt = h => ask(
     `rule-adopt:${h}`,
-    `将把 ${files[h].targetFile} 全文导入为只对 ${files[h].label} 开启的新片段，并在 ${files[h].label} 上关闭其他片段，文件内容保持不变。${files[h].isSymlink ? `该文件是指向 ${files[h].symlinkTarget} 的软链，写入时会拆分为独立文件，原链接目标不受影响。` : ''}`,
+    `将把 ${files[h].targetFile} 全文导入为只对 ${fileLabel(h)} 开启的新片段，并在 ${fileLabel(h)} 上关闭其他片段，文件内容保持不变。${files[h].isSymlink ? `该文件是指向 ${files[h].symlinkTarget} 的软链，写入时会拆分为独立文件，原链接目标不受影响。` : ''}`,
     '确认纳管',
     () => adopt(h),
   );
@@ -119,9 +124,9 @@ export function RulesView({ ctx, drafts, setDrafts }) {
     );
   };
 
-  const pending = HARNESS_IDS.filter(h => ['modified', 'missing', 'symlink'].includes(files[h].status));
-  const adoptable = HARNESS_IDS.filter(h => files[h].exists && files[h].currentLength > 0 && ['empty', 'modified'].includes(files[h].status));
-  const active = HARNESS_IDS.includes(previewHarness) ? previewHarness : HARNESS_IDS[0];
+  const pending = columns.filter(h => ['modified', 'missing', 'symlink'].includes(files[h].status));
+  const adoptable = columns.filter(h => files[h].exists && files[h].currentLength > 0 && ['empty', 'modified'].includes(files[h].status));
+  const active = columns.includes(previewHarness) ? previewHarness : columns[0];
   const activeFile = files[active];
   const activeFailure = (log?.steps ?? []).find(step => step.harness === active && isFailedStep(step));
   // 预览跟随未保存的编辑：用草稿替换对应片段后在前端拼接（与服务端同一个 composeSnippets）
@@ -132,11 +137,13 @@ export function RulesView({ ctx, drafts, setDrafts }) {
 
   return (
     <div className="ap-rules-layout">
-      <Matrix harnesses={HARNESS_IDS} className="ap-list ap-matrix ap-matrix-act ap-rules-main">
+      <Matrix harnesses={columns} className="ap-list ap-matrix ap-matrix-act ap-rules-main">
         <MatrixGroup
           title="规则片段"
           count={snippets.length}
           labels
+          harnesses={columns}
+          membersOf={membersOf}
           action={(
             <Button
               variant="primary"
@@ -154,6 +161,7 @@ export function RulesView({ ctx, drafts, setDrafts }) {
         {!snippets.length && !drafts.__new__ && <p className="ap-matrix-empty">还没有规则片段。新建一个，或把本机现有的指令文件纳管为片段。</p>}
         {snippets.map(snippet => {
           const open = Boolean(expanded[`rule:${snippet.id}`]) || Boolean(drafts[snippet.id]);
+          const writes = columns.filter(h => snippet.harnesses.includes(h));
           const lines = snippet.content.trim() ? snippet.content.trimEnd().split('\n').length : 0;
           return (
             <article key={snippet.id} className="ap-matrix-row ap-pkg-card ap-rule-row">
@@ -162,16 +170,17 @@ export function RulesView({ ctx, drafts, setDrafts }) {
                   <RowToggle open={open} title={snippet.title} onClick={() => toggleExpanded(`rule:${snippet.id}`)} />
                   {drafts[snippet.id] && <span className="ap-badge ap-badge-warn">未保存</span>}
                 </div>
-                {open && <RowMeta indent>{`${lines} 行 · ${snippet.harnesses.length ? `写入 ${snippet.harnesses.map(h => HARNESS_SHORT[h]).join('、')}` : '未写入任何端'}`}</RowMeta>}
+                {open && <RowMeta indent>{`${lines} 行 · ${writes.length ? `写入 ${writes.map(fileShort).join('、')}` : '未写入任何端'}`}</RowMeta>}
               </div>
               <ToggleCells
                 ariaLabel={`${snippet.title} 写入的端`}
                 disabled={busy}
-                cells={HARNESS_IDS.map(h => ({
+                cells={columns.map(h => ({
                   harnessId: h,
+                  short: fileShort(h),
                   on: snippet.harnesses.includes(h),
                   status: snippet.harnesses.includes(h) ? 'installed' : 'unselected',
-                  label: `${harnessLabel(h)}：${snippet.harnesses.includes(h) ? '写入' : '不写入'}`,
+                  label: `${fileLabel(h)}：${snippet.harnesses.includes(h) ? '写入' : '不写入'}`,
                   disabledReason: '',
                   busy: pendingKey === `rule:${snippet.id}:${h}`,
                   onToggle: on => toggleSnippet(snippet, h, on),
@@ -199,11 +208,11 @@ export function RulesView({ ctx, drafts, setDrafts }) {
           return (
             <div key={`rule-file:${h}`} className="ap-matrix-row ap-unmanaged-row">
               <div className="ap-row-main">
-                <RowToggle open={open} controls={key} title={`${files[h].label} · ${files[h].fileName}`} onClick={() => toggleExpanded(key)} />
+                <RowToggle open={open} controls={key} title={`${fileLabel(h)} · ${files[h].fileName}`} onClick={() => toggleExpanded(key)} />
               </div>
               <MatrixCells
-                ariaLabel={`${files[h].label} 指令文件`}
-                cells={HARNESS_IDS.map(x => ({ harnessId: x, status: x === h ? 'unmanaged' : 'none', label: `${harnessLabel(x)}：${x === h ? '本机文件，未纳管' : '—'}` }))}
+                ariaLabel={`${fileLabel(h)} 指令文件`}
+                cells={columns.map(x => ({ harnessId: x, short: fileShort(x), status: x === h ? 'unmanaged' : 'none', label: `${fileLabel(x)}：${x === h ? '本机文件，未纳管' : '—'}` }))}
               />
               <div className="ap-pkg-actions">
                 <Button variant="outline" disabled={busy || Boolean(failure)} onClick={() => askAdopt(h)}>
@@ -237,16 +246,16 @@ export function RulesView({ ctx, drafts, setDrafts }) {
           <span className="ap-help">{previewLines} 行</span>
         </div>
         <div className="ap-seg" role="group" aria-label="预览的端">
-          {HARNESS_IDS.map(h => (
+          {columns.map(h => (
             <button
               key={h}
               type="button"
               className={`ap-seg-item ${active === h ? 'is-on' : ''}`.trim()}
               aria-pressed={active === h}
-              title={`${files[h].label}：${instructionStatusLabel(files[h].status)}`}
+              title={`${fileLabel(h)}：${instructionStatusLabel(files[h].status)}`}
               onClick={() => setPreviewHarness(h)}
             >
-              {HARNESS_SHORT[h]}
+              {fileShort(h)}
               {(pending.includes(h) || writeFailed.includes(h)) && <span className="ap-seg-dot" aria-hidden="true" />}
             </button>
           ))}
@@ -254,20 +263,21 @@ export function RulesView({ ctx, drafts, setDrafts }) {
         <code className="ap-instr-path" title="目标文件">
           {activeFile.targetFile}{activeFile.isSymlink ? `（当前是指向 ${activeFile.symlinkTarget} 的软链，写入时拆分为独立文件）` : ''}
         </code>
+        {membersOf(active).length > 1 && <p className="ap-help">{fileLabel(active)} 共用此文件，开关对它们同时生效。</p>}
         {(pending.length > 0 || writeFailed.length > 0) && (
           <div className="ap-actions ap-rule-write-actions">
             {pending.length > 0 && (
               <Button
                 variant="outline"
                 disabled={busy}
-                onClick={() => ask('rules-files', `将按片段重写 ${pending.map(h => `${files[h].label} 的 ${files[h].fileName}`).join('、')}，覆盖其中的外部修改。`, '确认同步', () => sync(pending))}
+                onClick={() => ask('rules-files', `将按片段重写 ${pending.map(h => `${fileLabel(h)} 的 ${files[h].fileName}`).join('、')}，覆盖其中的外部修改。`, '确认同步', () => sync(pending))}
               >
                 {pendingKey === 'rules.sync' ? '同步中…' : `同步 ${pending.length} 端`}
               </Button>
             )}
             {writeFailed.length > 0 && (
               <Button variant="primary" disabled={busy} onClick={() => sync(writeFailed)}>
-                {pendingKey === 'rules.sync' ? '重试中…' : `重试写入 ${writeFailed.map(h => HARNESS_SHORT[h]).join('、')}`}
+                {pendingKey === 'rules.sync' ? '重试中…' : `重试写入 ${writeFailed.map(fileShort).join('、')}`}
               </Button>
             )}
           </div>
@@ -276,7 +286,7 @@ export function RulesView({ ctx, drafts, setDrafts }) {
         {activeFailure && (
           <div className="ap-warnbox is-bad" role="alert">
             <p>{activeFailure.detail}。片段已保存，文件保持原样。</p>
-            <Button variant="primary" disabled={busy} onClick={() => sync([active])}>重试写入 {activeFile.label}</Button>
+            <Button variant="primary" disabled={busy} onClick={() => sync([active])}>重试写入 {fileLabel(active)}</Button>
           </div>
         )}
         {!activeFailure && activeFile.status === 'modified' && (
@@ -287,7 +297,7 @@ export function RulesView({ ctx, drafts, setDrafts }) {
               <Button
                 variant="outline"
                 disabled={busy}
-                onClick={() => ask('rules-files', `将按片段重写 ${activeFile.label} 的 ${activeFile.fileName}，覆盖其中的外部修改。`, '确认同步', () => sync([active]))}
+                onClick={() => ask('rules-files', `将按片段重写 ${fileLabel(active)} 的 ${activeFile.fileName}，覆盖其中的外部修改。`, '确认同步', () => sync([active]))}
               >
                 同步覆盖
               </Button>
