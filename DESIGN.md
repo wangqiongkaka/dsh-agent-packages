@@ -236,7 +236,7 @@ components:
 ## 核心原则
 
 - **本机配置即真相**：不维护清单与锁文件。页面每次按 provider 目录读取各端的真实目录与配置文件，列出已有的 Skills / MCP / 插件；手工安装的条目刷新后即出现，没有「纳管」步骤。只有规则片段由本插件存储（`<DSH_HOME>/dsh-agent-packages/instructions/snippets.json`）。
-- **跨端同步只加不删**：Skill 只有「同步到其他端」——在还没有该 Skill 的端的 Skills 目录建软链指向同步源，已有该 Skill 的端（含插件带来的）不覆盖、不删除；同步源取各端 Skills 目录里能用的条目，优先实体目录（多个时按 Codex、Claude Code、Antigravity、DSH 原生顺序取第一个），插件带来的 Skill 不能作同步源（插件升级后目录会变，需要在其他端用请在该端装插件）；目标端是失效软链时只删这条死链再重建。插件只读；MCP 只有「添加」「编辑」「移除」：添加可一次写入多个所选端，但 key 在其中任一端已存在就拒绝（不覆盖）；编辑只改一个端；格子只能移除，不能点亮从其他端复制。不从 GitHub 下载或解析仓库。各家插件框架（清单位置、组件类型、MCP 文件名、市场机制）不一致，很难做到所有端都兼容，因此插件由用户用各端原生命令手工安装。展示上也不区分 Skill / MCP 是否由插件带来，统一按各端目录与配置文件的实际内容展示（只有 Skill 同步源会排除插件条目）。
+- **跨端同步只加不删**：Skill 只有「同步到其他端」——在还没有该 Skill 的端的 Skills 目录建软链指向同步源，已有该 Skill 的端（含插件带来的）不覆盖、不删除；同步源取各端 Skills 目录里能用的条目，优先实体目录（多个时按 Codex、Claude Code、Antigravity、DSH 原生顺序取第一个），各端均无可用的普通来源时，可从当前用户的 `~/.agents/skills` 建链。插件带来的 Skill 不能作同步源（插件升级后目录会变，需要在其他端用请在该端装插件）；目标端是失效软链时只删这条死链再重建。插件只读；MCP 只有「添加」「编辑」「移除」：添加可一次写入多个所选端，但 key 在其中任一端已存在就拒绝（不覆盖）；编辑只改一个端；格子只能移除，不能点亮从其他端复制。不从 GitHub 下载或解析仓库。各家插件框架（清单位置、组件类型、MCP 文件名、市场机制）不一致，很难做到所有端都兼容，因此插件由用户用各端原生命令手工安装。展示上也不区分 Skill / MCP 是否由插件带来，统一按各端目录与配置文件的实际内容展示（只有 Skill 同步源会排除插件条目）。
 - **不做的事**：不从 GitHub 安装 Skills / MCP、不解析仓库、不调用 AI 分析、不管理 CLI 工具（如 codegraph）的安装升级、不查 Skills / MCP 的远端版本。手工装的东西由其来源工具自行更新；插件的安装、更新、卸载与市场管理都用各端原生命令。
 
 ## 挂载与整体风格
@@ -261,8 +261,8 @@ components:
 
 1. **Skills**：可同步到其他端，也可逐端移除。行按 `SKILL.md` 的 `name` 合并，未声明时回退目录名；目录必须含 `SKILL.md`，空目录和普通分组目录不算安装。递归发现嵌套 Skill，遇到 Skill 后不再深入其支持文件；DSH 与其原生文件系统提供者一致，只查根目录一级。Pi 与 DSH 还识别根目录有 description 的平铺 Markdown Skill。跳过隐藏目录与 node_modules（DSH 保留其原生隐藏目录行为，用户目录跳过 `.system`），以真实路径防止软链循环。同端普通目录优先，坏链不遮住其他来源的有效同名项。
    - **全局来源**：各端配置目录的 `skills/`；Codex 额外包含其进程 HOME 下的 `~/.agents/skills`、`/etc/codex/skills` 和用户 Skills 下的 `.system`（自定义 Codex 使用自己的 HOME）；Claude/Codex 插件读取清单的 skills 字符串或数组，Claude 在无默认 skills/ 且无 skills 声明时支持根 `SKILL.md`，声明路径不可越出插件目录；Antigravity 保留默认插件目录并只读兼容 `~/.gemini/skills`。Pi 遵循 `PI_CODING_AGENT_DIR`，扫描其 `skills/`、`~/.agents/skills`、全局 `settings.json.skills`、资源包 `pi.skills` 声明（支持 glob）或默认 `skills/`；读取已安装 Git、托管 npm、本地包，尊重包 skills: []、autoload 与 !/+/- 筛选，不执行包或扩展。DSH 默认扫描 `$DSH_HOME/skills` 与共享目录（`DSH_AGENTS_HOME`，缺省 `~/.agents/skills`），并读取宿主可寻址 `@deepseek-ai/dsh-skill-filesystem` 的有效配置中的 dshHome、agentsHome、customSkillDirs、includeDefaultRoots、bundledSkillDir，内置目录也可取 `DSH_BUNDLED_SKILL_DIR`；默认目录未启用时拒绝向它同步。项目级、会话启动参数、临时包及动态提供者注入不列。本页表示本地发现，不保证各端运行时实际加载。
-   - **只读与失败**：共享/管理员/内置目录、Pi 额外配置路径与包内资源、软链集合下的子 Skill 均只读，不作为同步源，不再向该端重复建同名软链。普通目录以外的来源沿用「共享目录 / 插件」标签，展开显示实际路径；平铺文件显示「文件」。插件启用状态沿用 Claude enabledPlugins、Codex 插件 enabled、Antigravity plugins.<名称>.enabled；停用或仅项目级安装的插件不列。单个来源读取或解析失败保留其他来源，并在该端读取错误中显示原因；JSON/YAML 解析报错不带原始配置正文。
-   - 行末「同步到其他端」（复制图标，只在有同步源且还有端没有该 Skill 时出现，否则留同宽空位）：在行下方展开勾选面板，写明软链指向的源目录；每端一格，默认勾选还没有该 Skill 的端（含失效软链，标「替换失效软链」），已有的端置灰标「已有」或「已有（插件 X）」；按钮「同步到 N 端」与「取消」。服务端 `skill.sync` 逐端执行，单端失败不影响其他端，结果写进执行记录；全部成功提示条自动消失，部分失败用警示提示。
+   - **只读与失败**：当前用户的 `~/.agents/skills` 中的目录型 Skill 可通过「同步到其他端」给缺少该技能的端建软链。已自动读取的端不重复建链，也不能从该端删除共享源。其他共享目录（含自定义 HOME 和自定义 `agentsHome`）、管理员与内置目录、Pi 额外配置路径、包内资源及软链集合下的子 Skill 仍只读且不作为同步源。平铺文件与失效软链也不可作同步源。普通目录以外的来源沿用「共享目录 / 插件」标签，展开显示实际路径；平铺文件显示「文件」。插件启用状态沿用 Claude enabledPlugins、Codex 插件 enabled、Antigravity plugins.<名称>.enabled；停用或仅项目级安装的插件不列。单个来源读取或解析失败保留其他来源，并在该端读取错误中显示原因；JSON/YAML 解析报错不带原始配置正文。
+   - 行末「同步到其他端」（复制图标，只在有同步源且还有端没有该 Skill 时出现，否则留同宽空位）：在行下方展开勾选面板，写明软链指向的源目录；每端一格，默认勾选还没有该 Skill 的端（含失效软链，标「替换失效软链」），已有的端置灰标「已有」或标明来源。与同步源一致的共享技能标「已有（共享目录）」，完整路径只在面板顶部显示一次。按钮为「同步到 N 端」与「取消」。横向滚动端列时，同步面板保持在可见宽度内，路径自动换行。服务端 `skill.sync` 逐端执行，单端失败不影响其他端，结果写进执行记录；全部成功提示条自动消失，部分失败用警示提示。
    - 移除（`skill.remove`）：多端视图点击已接通的 `✓` 或失效软链 `✕` 格，单端视图点击行末「移除」按钮，均先在行内确认（插件自带 Skill 禁用/不提供移除）。软链与失效软链直接删除（不动源目录）；普通实体目录或平铺文件移入 `<DSH_HOME>/dsh-agent-packages/trash/` 回收目录并展示路径，可手工恢复；删除与重建死链使用扫描到的实际路径，不按显示名称重新拼路径，拒绝穿过软链祖先修改外部内容；若实体目录仍被其他端引用，则阻止删除并提示依赖端，要求先移除那些端的引用。
    - 展开只列所选端中有记录的端，包含失效软链。首行左对齐显示端名与来源（如「插件 X」「软链」），下一行以等宽字显示完整路径（有效软链显示目标）。端列横滚时详情留在可见面板内，长文本换行。失效软链保留「失效软链」徽章，多端视图格子显示 ✕；单端和多端视图均可展开。
 2. **MCP**：行 = 各端 MCP 配置里出现过的 Server key（Codex `config.toml`、Claude Code `.claude.json`、Antigravity `mcp_config.json`、DSH 原生的两层 `cordis.patch.yml`、Pi `~/.pi/agent/mcp.json`）。Pi 的 `mcpServers` 与 Claude 同形但省略 `type`（由 `command` / `url` 推断），只支持 stdio 与 Streamable HTTP（直接编辑时 `type` 限 `stdio`、`http`、`streamable-http`）；key 只能含字母、数字、`_`、`-`，不符合时表单像 DSH 原生一样提示并禁止勾选 Pi 保存。
@@ -301,7 +301,7 @@ components:
 
 - 沿用现有矩阵、选择器、MCP 表单、插件只读格和规则预览，不新增独立页面。显示名称跟随 provider，Hooks 无配置文件，不提供编辑入口。
 - 用户配置目录为 `OPENCODE_CONFIG_DIR` 或 `$XDG_CONFIG_HOME/opencode`（缺省 `~/.config/opencode`），规则为该目录的 `AGENTS.md`。读取 `opencode.json`、`opencode.jsonc`、显式 `OPENCODE_CONFIG`；不纳入项目级、临时内联、系统/MDM 配置或运行时策略。
-- Skills：自有 `skills/` 可同步及移除，递归最多六层，也识别根目录 Markdown；兼容 `.claude/skills`、`.agents/skills` 和配置的绝对/`~/` 额外路径，只读、不作同步源，Claude 兼容目录尊重禁用环境变量。相对配置路径依赖运行时工作目录，不猜测为配置目录；不下载远程目录。同路径被兼容来源重复发现不构成软链依赖，真实跨路径软链仍阻止实体移除。
+- Skills：自有 `skills/` 可同步及移除，递归最多六层，也识别根目录 Markdown；兼容 `~/.claude/skills`、`~/.agents/skills` 和配置的绝对/`~/` 额外路径，均只读。其中仅当前用户的 `~/.agents/skills` 可作为备用同步源。Claude 兼容目录尊重禁用环境变量。相对配置路径依赖运行时工作目录，不猜测为配置目录；不下载远程目录。同路径被兼容来源重复发现不构成软链依赖，真实跨路径软链仍阻止实体移除。
 - MCP：兼容 V2 `mcp.servers` 与已有旧版 `mcp.<key>`，空配置默认 V2；本地 `type: local` 使用 command 数组和 environment，远端 `type: remote` 使用 url/headers，`{env:KEY}` 与统一引用互转。预览与服务端共用转换和校验；JSONC 局部修改保留注释、其他字段与同端额外设置，编辑回到条目所在文件，移除清掉所有用户配置层的同名条目，损坏配置拒写。删除确认须说明会清理多个用户配置文件。
 - 插件：只读本机 `plugin/`、`plugins/` 及本地、npm、Git 配置项。每份配置依次读取 `plugin` 和 `plugins` 两个数组，按真实安装路径去重，一个字段格式错误时保留另一字段的有效条目。npm 作用域包先查分层目录 `@scope/name@版本`，再查旧目录 `@scope_name@版本`。缓存按当前未 rejected 的安装代取版本，缺失 npm 包时提示包名，缺失资源报错，不执行、安装或联网。沿用「资源包 / 本地扩展」说明与展开路径，表示本地发现而非保证运行时加载。
 - OpenCode 不自动接收旧四端规则迁移内容，规则片段的端开关仍由用户明确选择。

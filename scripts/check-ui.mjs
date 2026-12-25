@@ -200,7 +200,7 @@ try {
     assert.ok(await scroller.evaluate(el => el.scrollLeft > 0));
     const after = await detail.boundingBox();
     assert.ok(Math.abs(before.x - after.x) < 1 && after.x >= 0 && after.x + after.width <= target.viewportSize().width,
-      '横向滚动端列时，展开详情保持在可见面板内');
+      '横向滚动端列时，展开内容保持在可见面板内');
     await scroller.evaluate(el => { el.scrollLeft = 0; });
     await waitForMatrixSync(target);
   };
@@ -333,15 +333,35 @@ try {
   assert.equal(await exists(join(dshHome, 'dsh-agent-packages', 'trash', trashStamps[0], 'codex', 'other', 'SKILL.md')), true);
   await pickAll();
 
-  // 新来源：共享目录在 Codex / DSH / Pi 中只读，Pi 包内 Skill 无移除/同步入口，平铺文件可安全回收。
-  for (const name of ['Codex', 'DSH 原生', 'Pi']) assert.equal(await sw(row('shared-only'), name).isDisabled(), true, `${name} 的共享 Skill 只读`);
-  assert.equal(await row('shared-only').getByRole('button', { name: /同步到其他端/ }).count(), 0);
+  // 标准共享目录只读，只有未读取该技能的端可以建链。
+  const sharedRow = row('shared-only');
+  await sharedRow.getByRole('button', { name: /同步到其他端/ }).click();
+  const sharedPanel = sharedRow.getByRole('group', { name: /同步到其他端/ });
+  assert.equal(await sharedPanel.locator('.ap-mono').innerText(), join(source, 'shared-only'));
+  assert.equal(await sharedPanel.getByText('已有（共享目录）', { exact: true }).count(), 4);
+  for (const name of ['Codex', 'DSH 原生', 'Pi', 'OpenCode']) {
+    assert.equal(await sw(sharedRow, name).isDisabled(), true, `${name} 的共享 Skill 只读`);
+    assert.equal(await sharedPanel.getByRole('checkbox', { name: new RegExp('^' + name) }).isDisabled(), true);
+  }
+  for (const name of [/Claude Code/, /Antigravity/]) assert.equal(await sharedPanel.getByRole('checkbox', { name }).isChecked(), true);
+  await page.locator('.ap-matrix-frame').screenshot({ path: 'artifacts/packages-skills-shared-sync.png' });
+  await page.setViewportSize({ width: 390, height: 1000 });
+  await checkDetailOverflow(page, sharedPanel);
+  assert.ok(await sharedPanel.evaluate(el => el.scrollWidth <= el.clientWidth), '共享路径和操作按钮应留在同步面板内');
+  await page.locator('.ap-matrix-frame').screenshot({ path: 'artifacts/packages-skills-shared-sync-mobile.png' });
+  await page.setViewportSize({ width: 1360, height: 1000 });
+  await sharedPanel.getByRole('checkbox', { name: /Antigravity/ }).uncheck();
+  await sharedPanel.getByRole('button', { name: '同步到 1 端' }).click();
+  await notice(/已把「shared-only」同步到 Claude Code/);
+  assert.match(await sw(sharedRow, 'Claude Code').getAttribute('aria-label'), /软链 → .*\/\.agents\/skills\/shared-only/);
+  assert.equal(await exists(join(agyDir, 'skills', 'shared-only')), false);
   await pickOnly('Pi');
   await page.getByRole('button', { name: '关闭提示' }).evaluateAll(buttons => buttons.forEach(button => button.click()));
   await row('pi-package-skill').getByRole('button', { name: 'pi-package-skill', exact: true }).click();
   assert.match(await row('pi-package-skill').innerText(), /插件 .*ponytail/);
   assert.equal(await row('pi-package-skill').getByRole('button', { name: /移除|同步到其他端/ }).count(), 0);
-  assert.equal(await row('shared-only').getByRole('button', { name: /移除|同步到其他端/ }).count(), 0);
+  assert.equal(await sharedRow.getByRole('button', { name: /移除/ }).count(), 0);
+  assert.equal(await sharedRow.getByRole('button', { name: /同步到其他端/ }).count(), 1);
   assert.equal(await page.locator('.ap-pkg-title', { hasText: 'empty-folder' }).count(), 0, '空目录不误报安装');
   await row('standalone-skill').getByRole('button', { name: 'standalone-skill', exact: true }).click();
   const fileDetail = row('standalone-skill').locator('.ap-row-detail');

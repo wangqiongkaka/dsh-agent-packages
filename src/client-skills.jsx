@@ -20,12 +20,16 @@ function SkillSync({ ctx, row, onClose }) {
           const can = missing.includes(h);
           const checked = targets.includes(h);
           const entry = row.harnesses[h];
+          let status = '已有';
+          if (can) status = entry?.broken ? '替换失效软链' : '将建软链';
+          else if (entry.shared && entry.path === row.source) status = '已有（共享目录）';
+          else if (entry.plugin) status = `已有（${skillOriginLabel(entry)}）`;
           return (
             <label key={h} className={`ap-check-item ap-target ${checked ? 'is-on' : ''} ${can ? '' : 'is-na'}`.replace(/\s+/g, ' ').trim()}>
               <input type="checkbox" checked={checked} disabled={!can || busy} onChange={() => setTargets(checked ? targets.filter(x => x !== h) : [...targets, h])} />
               <span>
                 <b>{harnessLabel(h)}</b>
-                <small>{!can ? (entry.plugin ? `已有（${skillOriginLabel(entry)}）` : '已有') : entry?.broken ? '替换失效软链' : '将建软链'}</small>
+                <small>{status}</small>
               </span>
             </label>
           );
@@ -119,7 +123,7 @@ export function SkillsView({ ctx }) {
           />
         ) : <span />}
         <div className="ap-pkg-actions">
-          {/* 只有 Skills 目录里的源（插件带来的不算）且还有端没有时才能同步；否则留同宽空位，图标列对齐 */}
+          {/* 没有同步源或目标时留同宽空位，保持图标列对齐 */}
           {row.source && missingHarnesses(row).length
             ? <IconButton icon="copy" label={`把 ${row.name} 同步到其他端`} disabled={busy} onClick={() => { setBlocked(null); setSyncing(row.name); }} />
             : <span className="ap-icon-slot" aria-hidden="true" />}

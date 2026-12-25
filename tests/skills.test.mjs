@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { resolveCodexPaths, resolveHarnessPaths } from '../src/constants.mjs';
@@ -61,13 +61,44 @@ test('Skills 来源：Codex 与自定义 HOME 的共享目录、管理员和内�
   assert.equal(shared.harnesses.codex.shared, true);
   assert.equal(shared.harnesses.pi.shared, true);
   assert.equal(shared.harnesses.custom, undefined, '自定义 HOME 不继承宿主的共享目录');
-  assert.equal(shared.source, '');
-  assert.equal(result.rows.find(row => row.name === 'custom-shared').harnesses.custom.shared, true);
-  assert.equal(result.rows.find(row => row.name === 'admin').harnesses.codex.shared, true);
-  assert.equal(result.rows.find(row => row.name === 'builtin').harnesses.codex.shared, true);
-  assert.equal(result.rows.find(row => row.name === 'legacy').harnesses.antigravity.shared, true);
+  assert.equal(shared.source, join(paths.agentsSkillsDir, 'shared'));
+  for (const [name, id] of [['custom-shared', 'custom'], ['admin', 'codex'], ['builtin', 'codex'], ['legacy', 'antigravity']]) {
+    const row = result.rows.find(row => row.name === name);
+    assert.equal(row.harnesses[id].shared, true);
+    assert.equal(row.source, '', name);
+  }
   await assert.rejects(() => removeSkill({ harnessPaths: paths, name: 'shared', harness: 'codex', trashDir }), /请在该处管理/);
   assert.equal(await exists(join(paths.agentsSkillsDir, 'shared')), true);
+});
+
+test('Skills 同步：标准共享目录可向缺少技能的端建链，已有端不重复安装，移除软链保留源文件', async t => {
+  const { paths, skill, trashDir } = await setup(t);
+  const name = 'grill-with-ui';
+  const source = await skill(join(paths.agentsSkillsDir, name));
+  const dest = join(paths['claude-code'].skillsDir, name);
+  const { steps } = await syncSkill({ harnessPaths: paths, name, harnesses: ['codex', 'claude-code', 'antigravity'] });
+  assert.deepEqual(steps.map(step => step.status), ['error', 'ok', 'ok']);
+  assert.equal(await exists(join(paths.codex.skillsDir, name)), false);
+  assert.equal(await readlink(dest), source);
+  assert.equal(await readlink(join(paths.antigravity.skillsDir, name)), source);
+  await removeSkill({ harnessPaths: paths, name, harness: 'claude-code', trashDir });
+  assert.equal(await exists(dest), false);
+  assert.equal(await exists(join(source, 'SKILL.md')), true);
+});
+
+test('Skills 同步：保留普通来源优先级，共享目录中的平铺文件、死链和软链集合不作为源', async t => {
+  const { home, paths, skill, file, scan } = await setup(t);
+  await skill(join(paths.agentsSkillsDir, 'same'));
+  const local = await skill(join(home, 'local'), 'same');
+  await mkdir(paths['claude-code'].skillsDir, { recursive: true });
+  await symlink(local, join(paths['claude-code'].skillsDir, 'same'));
+  await file(join(paths.agentsSkillsDir, 'flat.md'), '---\nname: flat\ndescription: 平铺 Skill\n---\n');
+  await symlink(join(home, 'missing'), join(paths.agentsSkillsDir, 'stale'));
+  await skill(join(home, 'external', 'child'));
+  await symlink(join(home, 'external'), join(paths.agentsSkillsDir, 'group'));
+  const { rows } = await scan();
+  assert.equal(rows.find(row => row.name === 'same').source, await realpath(local));
+  for (const name of ['flat', 'stale', 'child']) assert.equal(rows.find(row => row.name === name).source, '', name);
 });
 
 test('插件 Skills：支持清单字符串、数组、根 Skill 与路径边界，普通目录优先且停用插件不列', async t => {
@@ -214,6 +245,7 @@ test('DSH Skills：共享/平铺/环境目录，以及宿主自定义和内置�
   let result = await listSkills(paths);
   assert.deepEqual(result.rows.filter(row => row.harnesses.dsh).map(row => row.name), ['bundled-skill', 'flat', 'owned', 'shared-override']);
   assert.equal(result.rows.find(row => row.name === 'flat').harnesses.dsh.isFile, true);
+  assert.equal(result.rows.find(row => row.name === 'shared-override').source, '');
   const removed = await removeSkill({ harnessPaths: paths, name: 'flat', harness: 'dsh', trashDir });
   assert.equal(await exists(join(paths.dsh.skillsDir, 'flat.md')), false);
   assert.equal(await readFile(removed.detail.split('回收目录 ')[1], 'utf8'), flat, '平铺文件回收后正文完整');

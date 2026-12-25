@@ -41,6 +41,8 @@ export async function listSkills(harnessPaths, plugins, read) {
       let items = source.items ?? await scanSkillsDir(source, kind, messages);
       if (kind === 'pi' && source.filters) items = filterPiSkills(items, source.filters, harnessPaths.home);
       for (const item of items) {
+        // 扫描时已带来源的条目来自软链集合或根目录，不能随共享目录一起放开。
+        if (source.shared && source.dir === harnessPaths.agentsSkillsDir && !item.plugin) item.fromAgents = true;
         if (source.plugin) Object.assign(item, { plugin: source.plugin, shared: Boolean(source.shared) });
         if (!rows.has(item.name)) rows.set(item.name, { name: item.name, harnesses: {} });
         const row = rows.get(item.name);
@@ -54,7 +56,7 @@ export async function listSkills(harnessPaths, plugins, read) {
     const reals = new Set(present.map(item => item.real));
     return {
       ...row,
-      source: syncSource(row),
+      source: syncSource(present),
       consistent: reals.size <= 1,
       complete: harnessIds(harnessPaths).every(h => row.harnesses[h] && !row.harnesses[h].broken),
     };
@@ -62,10 +64,12 @@ export async function listSkills(harnessPaths, plugins, read) {
   return { rows: list, errors };
 }
 
-// 同步源：只取各端 Skills 目录里能用的条目（插件带来的不算），优先实体目录；没有则返回 ''
-function syncSource(row) {
-  const usable = Object.values(row.harnesses).filter(item => !item.broken && !item.plugin && !item.isFile && item.real);
-  return (usable.find(item => !item.isSymlink) ?? usable[0])?.real ?? '';
+// 优先沿用各端的实体目录和软链目标，只有缺少普通来源时才链接到 ~/.agents/skills。
+function syncSource(present) {
+  const dirs = present.filter(item => !item.isFile && item.real);
+  const local = dirs.filter(item => !item.plugin);
+  return (local.find(item => !item.isSymlink) ?? local[0])?.real
+    ?? dirs.find(item => item.fromAgents)?.path ?? '';
 }
 
 async function checkManagedPath(root, path) {
@@ -87,7 +91,7 @@ export async function syncSkill({ harnessPaths, name, harnesses }) {
   // 扫描已校验名称不能越界；名称和真实目录名可以不同，实际条目路径另存。
   const row = (await listSkills(harnessPaths)).rows.find(item => item.name === name);
   if (!row) throw new Error(`本机没有名为「${name}」的 Skill`);
-  if (!row.source) throw new Error(`「${name}」只来自插件、共享目录、平铺文件或失效软链，没有可同步的源目录；请在来源目录或对应端管理`);
+  if (!row.source) throw new Error(`「${name}」只来自插件、其他只读来源、平铺文件或失效软链，没有可同步的源目录；请在来源目录或对应端管理`);
   const steps = [];
   for (const harness of [...new Set(harnesses)]) {
     const label = harnessMeta(harnessPaths, harness).label;

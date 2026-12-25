@@ -481,6 +481,12 @@
 }
 .ap-sync-panel p { margin: 0; overflow-wrap: anywhere; }
 .ap-sync-panel .ap-actions { justify-content: flex-end; }
+.ap-matrix-many .ap-sync-panel {
+  position: sticky;
+  left: 10px;
+  max-width: calc(100cqi - 22px);
+  margin-inline: 10px;
+}
 .ap-confirm p { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 .ap-confirm .ap-actions { margin-left: auto; }
 .ap-row-error { flex-direction: column; align-items: stretch; background: color-mix(in srgb, var(--ap-error) 6%, transparent); }
