@@ -1211,7 +1211,7 @@ try {
     await page.getByRole('tab', { name: /Skills/ }).click();
     await page.getByRole('button', { name: '刷新', exact: true }).click();
     await page.locator('.ap-paths-btn').click();
-    await page.locator('.ap-pick-list li').last().waitFor();
+    await page.waitForFunction(expected => document.querySelectorAll('.ap-pick-list .ap-pick-only').length === expected, total);
     await page.getByLabel('全部', { exact: true }).check();
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 585, height: 900 });

@@ -12,6 +12,7 @@ export async function listSkills(harnessPaths, plugins, read) {
   plugins ??= await discoverPlugins(harnessPaths, { skillsOnly: true, read });
   const rows = new Map();
   const errors = {};
+  const sharedDir = harnessPaths.sharedSkillsDir ?? harnessPaths.agentsSkillsDir;
   for (const harnessId of harnessIds(harnessPaths)) {
     const harness = harnessPath(harnessPaths, harnessId);
     const kind = harnessKind(harnessPaths, harnessId);
@@ -41,8 +42,10 @@ export async function listSkills(harnessPaths, plugins, read) {
       let items = source.items ?? await scanSkillsDir(source, kind, messages);
       if (kind === 'pi' && source.filters) items = filterPiSkills(items, source.filters, harnessPaths.home);
       for (const item of items) {
-        // 扫描时已带来源的条目来自软链集合或根目录，不能随共享目录一起放开。
-        if (source.shared && source.dir === harnessPaths.agentsSkillsDir && !item.plugin) item.fromAgents = true;
+        // 客户端也可能递归扫到同一共享源。软链集合和根目录已有来源，不能放开同步。
+        if (sharedDir && !item.plugin && (source.dir === sharedDir || dirname(item.path) === sharedDir)) {
+          Object.assign(item, { fromSharedDir: true, plugin: sharedDir, shared: true });
+        }
         if (source.plugin) Object.assign(item, { plugin: source.plugin, shared: Boolean(source.shared) });
         if (!rows.has(item.name)) rows.set(item.name, { name: item.name, harnesses: {} });
         const row = rows.get(item.name);
@@ -56,7 +59,7 @@ export async function listSkills(harnessPaths, plugins, read) {
     const reals = new Set(present.map(item => item.real));
     return {
       ...row,
-      source: syncSource(present),
+      source: syncSource(present, sharedDir !== harnessPaths.agentsSkillsDir),
       consistent: reals.size <= 1,
       complete: harnessIds(harnessPaths).every(h => row.harnesses[h] && !row.harnesses[h].broken),
     };
@@ -64,12 +67,13 @@ export async function listSkills(harnessPaths, plugins, read) {
   return { rows: list, errors };
 }
 
-// 优先沿用各端的实体目录和软链目标，只有缺少普通来源时才链接到 ~/.agents/skills。
-function syncSource(present) {
+// 自定义目录优先于指向旧目录的链接；使用默认目录时保留各端原有的同步顺序。
+function syncSource(present, custom) {
   const dirs = present.filter(item => !item.isFile && item.real);
+  const shared = dirs.find(item => item.fromSharedDir);
+  if (custom && shared) return shared.path;
   const local = dirs.filter(item => !item.plugin);
-  return (local.find(item => !item.isSymlink) ?? local[0])?.real
-    ?? dirs.find(item => item.fromAgents)?.path ?? '';
+  return (local.find(item => !item.isSymlink) ?? local[0])?.real ?? shared?.path ?? '';
 }
 
 async function checkManagedPath(root, path) {

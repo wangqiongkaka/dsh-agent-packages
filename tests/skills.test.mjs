@@ -86,6 +86,48 @@ test('Skills 同步：标准共享目录可向缺少技能的端建链，已有�
   assert.equal(await exists(join(source, 'SKILL.md')), true);
 });
 
+test('Skills 同步：按 Harness 的共享目录读取，切换后只为缺少技能的端创建新链接', async t => {
+  const { home, paths, skill, trashDir } = await setup(t);
+  const first = join(home, '公共 技能'), second = join(home, 'next');
+  const origin = await skill(join(first, 'folder'), 'shared');
+  const next = await skill(join(second, 'shared'));
+  await skill(join(paths.agentsSkillsDir, 'native-only'));
+  let dir = first;
+  const manager = new PackageManagerService({ root: join(home, 'manager'), homeDir: home, dshHome: paths.dshHome,
+    sharedSkillsDir: () => dir, codexConfigDir: join(home, '.codex'), claudeConfigDir: join(home, '.claude') });
+  const current = () => manager.currentHarnessPaths();
+  const row = async name => (await listSkills(await current())).rows.find(item => item.name === name);
+  const entry = await row('shared');
+  assert.equal(entry?.source, origin);
+  assert.deepEqual(Object.keys(entry.harnesses), ['dsh'], '其他端仍按各自的原生目录发现技能');
+  assert.equal(entry.harnesses.dsh.shared, true);
+  assert.ok((await row('native-only')).harnesses.codex);
+  assert.equal((await row('native-only')).source, '', '切换后默认共享目录不再用作额外同步源');
+  await assert.rejects(removeSkill({ harnessPaths: await current(), name: 'shared', harness: 'dsh', trashDir }), /请在该处管理/);
+  const sync = async harnesses => (await syncSkill({ harnessPaths: await current(), name: 'shared', harnesses })).steps.map(step => step.status);
+  assert.deepEqual(await sync(['claude-code']), ['ok']);
+  dir = second;
+  assert.equal((await row('shared')).source, next);
+  assert.deepEqual(await sync(['claude-code', 'codex']), ['error', 'ok']);
+  assert.equal(await readlink(join(paths['claude-code'].skillsDir, 'shared')), origin);
+  assert.equal(await readlink(join(paths.codex.skillsDir, 'shared')), next);
+  dir = undefined;
+  assert.equal((await row('shared')).harnesses.dsh, undefined);
+  assert.equal((await row('native-only')).source, join(paths.agentsSkillsDir, 'native-only'));
+});
+
+test('Skills 移除：客户端递归扫描到的共享源也只读，仍可移除其他端的软链', async t => {
+  const { paths, skill, trashDir } = await setup(t);
+  paths.sharedSkillsDir = join(paths.codex.skillsDir, 'team');
+  const source = await skill(join(paths.sharedSkillsDir, 'shared'));
+  const args = { harnessPaths: paths, name: 'shared', trashDir };
+  await assert.rejects(removeSkill({ ...args, harness: 'codex' }), /请在该处管理/);
+  await syncSkill({ ...args, harnesses: ['claude-code'] });
+  assert.equal(await readlink(join(paths['claude-code'].skillsDir, 'shared')), source);
+  await removeSkill({ ...args, harness: 'claude-code' });
+  assert.equal(await exists(join(source, 'SKILL.md')), true);
+});
+
 test('Skills 同步：保留普通来源优先级，共享目录中的平铺文件、死链和软链集合不作为源', async t => {
   const { home, paths, skill, file, scan } = await setup(t);
   await skill(join(paths.agentsSkillsDir, 'same'));

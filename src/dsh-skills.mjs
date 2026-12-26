@@ -14,6 +14,8 @@ export function dshSkillSources(paths) {
   const configs = paths.dsh.skillConfigs?.length ? paths.dsh.skillConfigs : [{}];
   const local = path => resolve(path === '~' ? paths.home : path.replace(/^~[/\\]/, () => `${paths.home}/`));
   const readonly = dir => ({ dir, plugin: dir, shared: true });
+  // Harness 仅给 DSH 挂载自定义目录，各客户端仍按自身规则读取 ~/.agents/skills。
+  if (paths.sharedSkillsDir && paths.sharedSkillsDir !== paths.agentsSkillsDir) sources.push(readonly(paths.sharedSkillsDir));
   for (const config of configs) {
     if (config.includeDefaultRoots !== false) {
       const dir = join(config.dshHome !== undefined ? local(config.dshHome) : paths.dshHome, 'skills');

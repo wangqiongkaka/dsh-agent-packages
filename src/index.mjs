@@ -22,6 +22,7 @@ export async function apply(ctx, config = {}) {
     root,
     customHarnesses: () => readHarnessCustomHarnesses(getSettings, () => ctx.get('configEditor')),
     harnessCatalog: () => ctx.get('harness')?.harnessCatalog?.({}) ?? null,
+    sharedSkillsDir: () => ctx.get('harness')?.sharedSkillsDir,
     dshSkillConfigs: () => readDshSkillConfigs(() => ctx.get('configEditor')),
     claudeCommand: () => readHarnessClaudeCommand(getSettings),
     claudeConfigDir: () => readHarnessClaudeConfigDir(getSettings),

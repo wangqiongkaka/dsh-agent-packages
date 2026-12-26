@@ -49,6 +49,7 @@ export class PackageManagerService {
     const staticCodexConfigDir = typeof options.codexConfigDir === 'string' ? options.codexConfigDir.trim() : '';
     this.customHarnesses = options.customHarnesses ?? [];
     this.harnessCatalog = options.harnessCatalog ?? null;
+    this.sharedSkillsDir = options.sharedSkillsDir;
     this.dshSkillConfigs = options.dshSkillConfigs ?? [];
     this.codexHome = typeof options.codexHome === 'string' ? options.codexHome.trim() : '';
     this.harnessPaths = resolveHarnessPaths({
@@ -89,7 +90,8 @@ export class PackageManagerService {
     const claude = { ...resolveClaudeCodePaths(this.harnessPaths.home, configDir), command };
     const codex = { ...resolveCodexPaths(this.harnessPaths.home, codexConfigDir), command: codexCommand };
     const skillConfigs = typeof this.dshSkillConfigs === 'function' ? this.dshSkillConfigs() : this.dshSkillConfigs;
-    const paths = { ...this.harnessPaths, codex, 'claude-code': claude, dsh: { ...this.harnessPaths.dsh, skillConfigs }, customHarnessPaths: Object.create(null) };
+    const sharedSkillsDir = this.sharedSkillsDir?.() || this.harnessPaths.agentsSkillsDir;
+    const paths = { ...this.harnessPaths, sharedSkillsDir, codex, 'claude-code': claude, dsh: { ...this.harnessPaths.dsh, skillConfigs }, customHarnessPaths: Object.create(null) };
     const entries = typeof this.customHarnesses === 'function' ? this.customHarnesses() : this.customHarnesses;
     const seen = new Set(HARNESS_IDS);
     for (const entry of Array.isArray(entries) ? entries : []) {
