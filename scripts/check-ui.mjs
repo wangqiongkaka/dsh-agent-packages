@@ -136,7 +136,16 @@ try {
 
   let customHarnesses = [];
   let harnessCatalog = null;
-  const service = new PackageManagerService({ harnessCatalog: () => harnessCatalog, customHarnesses: () => customHarnesses, root: join(dshHome, 'dsh-agent-packages'), homeDir, dshHome });
+  const sharing = { shareMcpTools: true, excludedSharedMcpServers: [] };
+  let failSharing = false;
+  const getSettings = () => ({
+    describe: () => [{ ns: 'harness-plugin', value: sharing }],
+    update: (_, patch) => {
+      if (failSharing) throw new Error('共享设置保存失败');
+      Object.assign(sharing, patch);
+    },
+  });
+  const service = new PackageManagerService({ getSettings, harnessCatalog: () => harnessCatalog, customHarnesses: () => customHarnesses, root: join(dshHome, 'dsh-agent-packages'), homeDir, dshHome });
   await service.init();
 
   const bundled = await build({
@@ -385,7 +394,38 @@ try {
   // 2. MCP：添加 / 编辑写入所选端、跨格式翻译、格子只能移除；DSH 原生写 cordis.patch.yml
   await page.getByRole('tab', { name: /MCP/ }).click();
   assert.equal(await page.locator('.ap-logs').count(), 0, '执行记录不跨视图');
+  const graph = row('codegraph');
+  await graph.locator('.ap-row-toggle').click();
+  const share = graph.getByRole('switch', { name: '允许共享' });
+  await expect(share).toBeChecked();
+  await graph.screenshot({ path: 'artifacts/mcp-sharing-dark.png' });
+  await share.click();
+  await notice(/已禁止共享/);
+  await expect(share).not.toBeChecked();
+  assert.deepEqual(sharing.excludedSharedMcpServers, ['codegraph']);
+  const darkStyle = await page.locator('body').getAttribute('style');
+  await page.evaluate(() => document.body.setAttribute('style', 'margin:0;padding:24px;background:white;color:#202631'));
+  for (const width of [585, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await checkDetailOverflow(page, graph.locator('.ap-mcp-sharing'));
+    if (width === 390) await page.locator('.ap-matrix-frame').screenshot({ path: 'artifacts/mcp-sharing-light.png' });
+  }
+  await page.evaluate(style => document.body.setAttribute('style', style), darkStyle);
+  await page.setViewportSize({ width: 1360, height: 1000 });
+  failSharing = true;
+  await share.click();
+  await expect(page.locator('.ap-banner-error')).toContainText('共享设置保存失败');
+  await expect(share).not.toBeChecked();
+  failSharing = false;
+  await share.click();
+  await notice(/已允许共享/);
+  await expect(share).toBeChecked();
+  assert.deepEqual(sharing.excludedSharedMcpServers, []);
+  await graph.locator('.ap-row-toggle').click();
   const pw = row('playwright');
+  await pw.locator('.ap-row-toggle').click();
+  await expect(pw.getByRole('switch', { name: '允许共享' })).toHaveCount(0);
+  await pw.locator('.ap-row-toggle').click();
   // 没有该 MCP 的端不能点亮同步，提示改用「编辑」
   assert.equal(await sw(pw, 'Codex').count(), 0, '没有该 MCP 的端不是开关');
   assert.equal(await pw.getByRole('img', { name: 'Codex：没有，要写入该端请用「编辑」' }).count(), 1);

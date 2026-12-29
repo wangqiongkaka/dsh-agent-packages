@@ -1001,3 +1001,42 @@ test('Pi 内置端：PI_CODING_AGENT_DIR 指定配置目录', async t => {
   const pi = (await service.state()).harnesses.find(h => h.id === 'pi');
   assert.equal(pi.mcpFile, join(homeDir, 'custom-pi', 'mcp.json'));
 });
+
+test('MCP 共享只更新 DSH 服务的桥接权限，保留其他排除项和全局开关', async t => {
+  const value = { excludedSharedMcpServers: ['other'], shareMcpTools: false };
+  const settings = {
+    describe: () => [{ ns: 'harness-plugin', revision: 7, value }],
+    update(ns, patch, revision) {
+      assert.equal(ns, 'harness-plugin');
+      assert.equal(revision, 7);
+      assert.deepEqual(Object.keys(patch), ['excludedSharedMcpServers']);
+      Object.assign(value, patch);
+    },
+  };
+  const { service, dshHome } = await setup(t, 'ap-sharing-', { getSettings: () => settings });
+  const dir = join(dshHome, 'profiles', 'desktop');
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, 'cordis.patch.yml');
+  const original = "- insert:\n    - id: mcp-demo\n      name: '@deepseek-ai/dsh-mcp-client'\n      config: { serverName: demo, transport: stdio, command: x }\n";
+  await writeFile(file, original);
+  const share = (allowed, key = 'demo') => service.action({ type: 'mcp.share', key, allowed });
+  assert.equal((await service.state()).mcp.rows[0].allowSharing, true);
+  await assert.rejects(share('false'), /共享设置无效/);
+  await assert.rejects(share(false, 'absent'), /没有该 MCP/);
+  const { state } = await share(false);
+  assert.equal(state.mcp.sharingEnabled, false);
+  assert.equal(state.mcp.rows[0].allowSharing, false);
+  assert.deepEqual(value.excludedSharedMcpServers, ['other', 'demo']);
+  settings.update = () => { throw Object.assign(new Error('Settings revision conflict'), { code: 'SETTINGS_CONFLICT' }); };
+  await assert.rejects(share(true), error => error.status === 409 && /已被其他操作修改/.test(error.message));
+  settings.update = () => { throw new Error('保存失败'); };
+  await assert.rejects(share(true), /保存失败/);
+  assert.equal((await service.state()).mcp.rows[0].allowSharing, false);
+  assert.equal(await readFile(file, 'utf8'), original);
+  delete value.excludedSharedMcpServers;
+  assert.equal((await service.state()).mcp.rows[0].allowSharing, undefined);
+  await assert.rejects(share(true), /共享设置不可用/);
+  settings.describe = () => { throw new Error('读取失败'); };
+  assert.equal((await service.state()).mcp.rows[0].allowSharing, undefined);
+  await assert.rejects(share(false), /共享设置不可用/);
+});

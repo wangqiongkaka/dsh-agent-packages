@@ -368,7 +368,9 @@ const FIELDS = [
   ['其他字段', item => Object.entries(item.extras ?? {}).map(([k, v]) => (['boolean', 'number'].includes(typeof v) ? `${k}: ${v}` : k)).join('、')],
 ];
 
-function McpDiff({ row, id, picked }) {
+function McpDiff({ row, id, ctx }) {
+  const { picked, state, busy, pendingKey, run } = ctx;
+  const sharingPending = pendingKey === `share:${row.key}`;
   const present = picked.filter(h => row.harnesses[h]);
   const rows = FIELDS.map(([name, show, compare = show]) => {
     const values = present.map(h => show(row.harnesses[h]) || '—');
@@ -376,20 +378,38 @@ function McpDiff({ row, id, picked }) {
     return { name, values, differs };
   }).filter(item => item.values.some(v => v !== '—'));
   return (
-    <div id={id} className="ap-row-detail ap-diff">
-      <table>
-        <thead><tr><th scope="col">字段</th>{present.map(h => <th key={h} scope="col">{harnessLabel(h)}</th>)}</tr></thead>
-        <tbody>
-          {rows.map(item => (
-            <tr key={item.name} className={item.differs ? 'is-diff' : ''}>
-              <th scope="row">{item.name}{item.differs && <span className="ap-sr-only">（各端不同）</span>}</th>
-              {item.values.map((value, index) => (
-                <td key={present[index]}><span className="ap-mono">{value}</span></td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div id={id} className="ap-row-detail">
+      {present.includes('dsh') && row.allowSharing !== undefined && (
+        <div className="ap-mcp-sharing">
+          <label className="ap-check-item">
+            <input type="checkbox" role="switch" checked={row.allowSharing} disabled={busy}
+              onChange={event => run({ type: 'mcp.share', key: row.key, allowed: event.target.checked }, `share:${row.key}`)} />
+            允许共享
+          </label>
+          <span className="ap-help">{sharingPending
+            ? '正在保存共享设置…'
+            : !state.mcp.sharingEnabled
+              ? '全局共享已关闭，开启「共享 DSH MCP 工具」后生效。'
+              : row.allowSharing
+                ? '其他端优先使用原生 MCP，缺少时可借用 DSH 服务。'
+                : '其他端无法通过桥接使用此服务，原生配置不受影响。'}</span>
+        </div>
+      )}
+      <div className="ap-diff">
+        <table>
+          <thead><tr><th scope="col">字段</th>{present.map(h => <th key={h} scope="col">{harnessLabel(h)}</th>)}</tr></thead>
+          <tbody>
+            {rows.map(item => (
+              <tr key={item.name} className={item.differs ? 'is-diff' : ''}>
+                <th scope="row">{item.name}{item.differs && <span className="ap-sr-only">（各端不同）</span>}</th>
+                {item.values.map((value, index) => (
+                  <td key={present[index]}><span className="ap-mono">{value}</span></td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -478,7 +498,7 @@ export function McpView({ ctx, form, setForm }) {
           )}
         </div>
         {confirmFor(`mcp:${row.key}`)}
-        {open && <McpDiff row={row} id={`ap-mcp-${row.key}`} picked={picked} />}
+        {open && <McpDiff row={row} id={`ap-mcp-${row.key}`} ctx={ctx} />}
       </article>
     );
   };

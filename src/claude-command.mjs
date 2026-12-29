@@ -4,12 +4,30 @@ import { basename, join } from 'node:path';
 // dsh-harness-provider 在 DSH 设置中的命名空间（profile 条目 id），统一配置 Claude Code 与 Codex 命令和配置目录。
 export const HARNESS_PROVIDER_SETTINGS = 'harness-plugin';
 
+function findHarnessProviderSettings(getSettings, options) {
+  const settings = getSettings?.();
+  const rows = options === undefined ? settings?.describe?.() : settings?.describe?.(options);
+  const provider = rows?.find(row => row?.ns === HARNESS_PROVIDER_SETTINGS);
+  return provider ? { settings, provider } : null;
+}
+
 function readHarnessProviderSetting(getSettings, key) {
   try {
-    const value = getSettings()?.describe?.().find(row => row?.ns === HARNESS_PROVIDER_SETTINGS)?.value?.[key];
+    const value = findHarnessProviderSettings(getSettings)?.provider?.value?.[key];
     return typeof value === 'string' ? value.trim() : '';
   } catch {
     return '';
+  }
+}
+
+export function readHarnessMcpSharing(getSettings) {
+  try {
+    const found = findHarnessProviderSettings(getSettings, { redactSecrets: true });
+    const excluded = found?.provider?.value?.excludedSharedMcpServers;
+    if (!Array.isArray(excluded) || typeof found.settings.update !== 'function') return null;
+    return { settings: found.settings, revision: found.provider.revision, excluded, enabled: found.provider.value.shareMcpTools === true };
+  } catch {
+    return null;
   }
 }
 
@@ -64,7 +82,7 @@ export function readHarnessCustomHarnesses(getSettings, getConfigEditor = () => 
     if (config) return Array.isArray(config.customHarnesses) ? config.customHarnesses : [];
   } catch { /* 配置服务未就绪时保留 Settings 兼容入口 */ }
   try {
-    const entries = getSettings()?.describe?.().find(row => row?.ns === HARNESS_PROVIDER_SETTINGS)?.value?.customHarnesses;
+    const entries = findHarnessProviderSettings(getSettings)?.provider?.value?.customHarnesses;
     return Array.isArray(entries) ? entries : [];
   } catch { return []; }
 }

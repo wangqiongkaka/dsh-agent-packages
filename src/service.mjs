@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { HARNESS_IDS, HARNESS_META, resolveClaudeCodePaths, resolveCodexPaths, resolveHarnessPaths } from './constants.mjs';
-import { harnessPath, harnessIds, harnessMeta, composeSnippets } from './shared.mjs';
+import { DSH_MCP_KEY_RE, harnessPath, harnessIds, harnessMeta, composeSnippets } from './shared.mjs';
 import { MODELED_KEYS } from './mcp-render.mjs';
 import { defaultExecFile } from './cli.mjs';
 import { listSkills, removeSkill, syncSkill } from './skills.mjs';
@@ -17,7 +17,7 @@ import {
   syncInstructions,
 } from './instructions.mjs';
 import { HttpError } from './http.mjs';
-import { isReclaudeCommand, reclaudeConfigDir } from './claude-command.mjs';
+import { HARNESS_PROVIDER_SETTINGS, isReclaudeCommand, readHarnessMcpSharing, reclaudeConfigDir } from './claude-command.mjs';
 
 function serializeSkills({ rows, errors }) {
   return {
@@ -44,6 +44,7 @@ export class PackageManagerService {
   constructor(options = {}) {
     if (!options.root) throw new Error('必须提供配置保存目录 root');
     this.root = options.root;
+    this.getSettings = options.getSettings;
     this.instructionsStore = new InstructionsStore(this.root);
     const staticClaudeConfigDir = typeof options.claudeConfigDir === 'string' ? options.claudeConfigDir.trim() : '';
     const staticCodexConfigDir = typeof options.codexConfigDir === 'string' ? options.codexConfigDir.trim() : '';
@@ -144,6 +145,7 @@ export class PackageManagerService {
   async state() {
     const paths = await this.currentHarnessPaths();
     const hookFiles = hooksFiles(paths);
+    const sharing = readHarnessMcpSharing(this.getSettings);
     const read = snapshotReader();
     const plugins = discoverPlugins(paths, { read });
     const [skills, mcp, pluginRows, hooks, instructions] = await Promise.all([
@@ -176,8 +178,10 @@ export class PackageManagerService {
       skills: serializeSkills(skills),
       mcp: {
         errors: mcp.errors,
+        sharingEnabled: sharing?.enabled,
         rows: mcp.rows.map(row => ({
           key: row.key,
+          allowSharing: sharing && row.harnesses.dsh ? !sharing.excluded.includes(row.key) : undefined,
           consistent: row.consistent,
           // extras：各端自己的未建模字段（如 alwaysLoad），供编辑预览与对比显示；写回时服务端原样保留
           harnesses: Object.fromEntries(Object.entries(row.harnesses).map(([h, item]) => [h, {
@@ -229,6 +233,32 @@ export class PackageManagerService {
         } catch (error) {
           return done(`「${input.name}」在 ${label(harness)} 未变更：${error.message}`, [{ harness, status: 'error', detail: error.message }], false);
         }
+      }
+
+      case 'mcp.share': {
+        const { key, allowed } = input;
+        if (typeof key !== 'string' || !DSH_MCP_KEY_RE.test(key) || typeof allowed !== 'boolean') {
+          throw new HttpError(400, '共享设置无效');
+        }
+        const { rows } = await listMcp(paths);
+        if (!rows.some(row => row.key === key && row.harnesses.dsh)) throw new HttpError(400, 'DSH 中没有该 MCP 服务');
+        const sharing = readHarnessMcpSharing(this.getSettings);
+        if (!sharing) throw new HttpError(409, '共享设置不可用，请检查 Harness Provider 版本或刷新重试');
+        const { settings, revision, excluded } = sharing;
+        const currentlyAllowed = !excluded.includes(key);
+        if (allowed !== currentlyAllowed) {
+          try {
+            await settings.update(HARNESS_PROVIDER_SETTINGS, {
+              excludedSharedMcpServers: allowed ? excluded.filter(name => name !== key) : [...excluded, key],
+            }, revision);
+          } catch (error) {
+            if (error?.code === 'SETTINGS_CONFLICT' || error?.name === 'SettingsConflictError') {
+              throw new HttpError(409, '共享设置已被其他操作修改，请刷新后重试');
+            }
+            throw error;
+          }
+        }
+        return done(`已${allowed ? '允许' : '禁止'}共享「${key}」`);
       }
 
       case 'mcp.remove': {

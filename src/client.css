@@ -494,11 +494,12 @@
 .ap-row-error .ap-actions { justify-content: flex-end; }
 
 .ap-row-detail {
+  --ap-detail-pad: 18px;
   grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 8px 0 4px 18px;
+  padding: 8px 0 4px var(--ap-detail-pad);
 }
 /* 端列横滚时，Skill 和插件详情仍在当前面板内换行。 */
 .ap-resource-details { min-width: 0; overflow-wrap: anywhere; }
@@ -552,6 +553,14 @@
 .ap-warning-list { margin: 0 0 12px; }
 
 /* MCP 各端配置对比 */
+.ap-mcp-sharing { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 10px; }
+.ap-matrix-many .ap-mcp-sharing {
+  position: sticky;
+  left: var(--ap-detail-pad, 0px);
+  width: min(100%, calc(100cqi - var(--ap-detail-pad, 0px) - 2px));
+}
+.ap-mcp-sharing .ap-check-item { min-height: 32px; }
+.ap-mcp-sharing input { accent-color: var(--ap-accent); }
 .ap-diff { overflow-x: auto; }
 .ap-diff table { width: 100%; min-width: 360px; border-collapse: collapse; font-size: 12px; }
 .ap-diff th,
@@ -841,6 +850,7 @@
   .ap-matrix-row > .ap-cells .ap-cell-static:has(.ap-cell-caption) { height: 52px; }
   .ap-confirm, .ap-row-error, .ap-row-detail, .ap-sync-panel { margin-left: 0; }
   .ap-confirm, .ap-row-error, .ap-row-detail { padding-left: 0; }
+  .ap-row-detail { --ap-detail-pad: 0px; }
   .ap-confirm, .ap-row-error { padding-left: 12px; }
   /* 环境变量行：变量名一行；值与删除按钮同行；「按端不同」链接靠到变量名那行右端（两行，不增高度） */
   .ap-kv-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "key acts" "val val"; row-gap: 6px; align-items: center; }
