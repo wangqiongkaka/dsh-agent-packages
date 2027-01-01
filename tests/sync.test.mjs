@@ -287,19 +287,22 @@ test('MCP：DSH 原生读两层 cordis.patch.yml；新增写 profile 补丁，�
   await mkdir(join(dshHome, 'profiles', 'desktop'), { recursive: true });
   // <DSH_HOME>/cordis.patch.yml 是全局补丁层，也会加载
   const globalFile = join(dshHome, 'cordis.patch.yml');
-  const globalText = "- insert:\n    - id: mcp-global\n      name: '@deepseek-ai/dsh-mcp-client'\n      config: { serverName: global, transport: stdio, command: x, cwd: /tmp }\n";
+  const globalText = "- insert:\n    - id: mcp-server-global\n      name: '@deepseek-ai/dsh-mcp-manager/server'\n      config: { serverName: global, transport: stdio, command: x, cwd: /tmp }\n";
   await writeFile(globalFile, globalText);
   const head = [
     '# HINDSIGHT_START',
     '- insert:',
     '    - id: hindsight',
     '      name: "file:///tmp/dsh.js"',
+    '    - id: mcp-legacy',
+    "      name: '@deepseek-ai/dsh-mcp-client'",
+    '      config: { serverName: legacy, transport: stdio, command: old }',
     '# HINDSIGHT_END',
     '',
     '# MCP_START',
     '- insert:',
-    '    - id: mcp-github',
-    "      name: '@deepseek-ai/dsh-mcp-client'",
+    '    - id: mcp-server-github',
+    "      name: '@deepseek-ai/dsh-mcp-manager/server'",
     '      config:',
     '        serverName: github',
     '        transport: stdio',
@@ -309,8 +312,8 @@ test('MCP：DSH 原生读两层 cordis.patch.yml；新增写 profile 补丁，�
     '          GITHUB_TOKEN: !!js process.env.GITHUB_TOKEN',
   ];
   const web = [
-    '    - id: mcp-web',
-    "      name: '@deepseek-ai/dsh-mcp-client'",
+    '    - id: mcp-server-web',
+    "      name: '@deepseek-ai/dsh-mcp-manager/server'",
     '      config:',
     '        serverName: web',
     '        transport: streamable-http',
@@ -332,15 +335,16 @@ test('MCP：DSH 原生读两层 cordis.patch.yml；新增写 profile 补丁，�
   assert.deepEqual(github.envRefs, ['GITHUB_TOKEN'], '!!js process.env.同名变量 视为引用宿主机变量，不执行');
   const webSpec = state.mcp.rows.find(r => r.key === 'web').harnesses.dsh.spec;
   assert.deepEqual([webSpec.transport, webSpec.url, webSpec.headers], ['http', 'http://localhost:3000/mcp', { 'X-Team': 'dsh' }]);
-  assert.equal(state.mcp.rows.some(r => r.key === 'hindsight'), false, '只取 dsh-mcp-client 条目');
+  assert.equal(state.mcp.rows.some(r => r.key === 'hindsight'), false, '只取 dsh-mcp-manager 条目');
+  assert.equal(state.mcp.rows.some(r => r.key === 'legacy'), false, '不再识别旧版 dsh-mcp-client 条目');
   assert.equal(state.mcp.rows.find(r => r.key === 'global').harnesses.dsh.spec.command, 'x', '全局补丁里的也列出');
 
   // 新增：写入 profile 补丁，追加到已有 MCP 条目的 insert 段末尾；引用变量写成 !!js，其余内容逐字不变
   await service.action({ type: 'mcp.save', key: 'brave', harnesses: ['dsh'], spec: { transport: 'stdio', command: 'npx', args: ['-y', 'brave'], env: { MODE: 'fast' }, envRefs: ['BRAVE_KEY'] } });
   let text = await readFile(patchFile, 'utf8');
   assert.equal(text, [...head, ...web,
-    '    - id: mcp-brave',
-    '      name: "@deepseek-ai/dsh-mcp-client"',
+    '    - id: mcp-server-brave',
+    '      name: "@deepseek-ai/dsh-mcp-manager/server"',
     '      config:',
     '        serverName: brave',
     '        transport: stdio',
@@ -371,7 +375,7 @@ test('MCP：DSH 原生读两层 cordis.patch.yml；新增写 profile 补丁，�
   // 编辑 http 条目：id、name 不变，transport 写回 streamable-http
   await service.action({ type: 'mcp.save', mode: 'edit', key: 'web', harnesses: ['dsh'], spec: { transport: 'http', url: 'http://localhost:4000/mcp' } });
   text = await readFile(patchFile, 'utf8');
-  assert.match(text, /- id: mcp-web\n {6}name: '@deepseek-ai\/dsh-mcp-client'\n {6}config:\n {8}serverName: web\n {8}transport: streamable-http\n {8}url: http:\/\/localhost:4000\/mcp\n/);
+  assert.match(text, /- id: mcp-server-web\n {6}name: '@deepseek-ai\/dsh-mcp-manager\/server'\n {6}config:\n {8}serverName: web\n {8}transport: streamable-http\n {8}url: http:\/\/localhost:4000\/mcp\n/);
   assert.match(text, /GITHUB_TOKEN: !!js process\.env\.GITHUB_TOKEN/, '其他条目的 !!js 原样保留');
 
   // 移除：两层里的同名条目都删；删空的 insert 段整段移除，上方注释保留
@@ -382,7 +386,7 @@ test('MCP：DSH 原生读两层 cordis.patch.yml；新增写 profile 补丁，�
   assert.equal(await readFile(globalFile, 'utf8'), '[]\n', '全局补丁里唯一的条目删掉后留下空的补丁列表');
   text = await readFile(patchFile, 'utf8');
   assert.match(text, /# HINDSIGHT_START\n- insert:\n {4}- id: hindsight\n/);
-  assert.match(text, /# MCP_START\n- insert:\n {4}- id: mcp-web\n/, '删掉第一条后，块开始注释仍在段首');
+  assert.match(text, /# MCP_START\n- insert:\n {4}- id: mcp-server-web\n/, '删掉第一条后，块开始注释仍在段首');
   for (const key of ['web', 'brave']) await service.action({ type: 'mcp.remove', key, harness: 'dsh' });
   text = await readFile(patchFile, 'utf8');
   assert.match(text, /# MCP_START/);
@@ -393,7 +397,7 @@ test('MCP：DSH 原生读两层 cordis.patch.yml；新增写 profile 补丁，�
   // profile 补丁不存在时新建
   await rm(patchFile);
   await service.action({ type: 'mcp.save', key: 'fresh', harnesses: ['dsh'], spec: { transport: 'http', url: 'https://example.com/mcp', headers: { A: 'b' } } });
-  assert.equal(await readFile(patchFile, 'utf8'), '- insert:\n    - id: mcp-fresh\n      name: "@deepseek-ai/dsh-mcp-client"\n      config:\n        serverName: fresh\n        transport: streamable-http\n        url: https://example.com/mcp\n        headers:\n          A: b\n');
+  assert.equal(await readFile(patchFile, 'utf8'), '- insert:\n    - id: mcp-server-fresh\n      name: "@deepseek-ai/dsh-mcp-manager/server"\n      config:\n        serverName: fresh\n        transport: streamable-http\n        url: https://example.com/mcp\n        headers:\n          A: b\n');
 
   // 损坏：报读取错误，不写入
   await writeFile(patchFile, '- insert: [\n');
@@ -879,7 +883,7 @@ test('mcp.save 支持直传 configs 写回额外字段/删除 extra 并校验拒
       demo: { type: 'stdio', command: 'npx', args: ['-y', 'demo'], alwaysLoad: true },
     },
   }, null, 2));
-  await writeFile(dshProfilePatch, '- insert:\n    - id: mcp-web\n      name: "@deepseek-ai/dsh-mcp-client"\n      config:\n        serverName: web\n        transport: streamable-http\n        url: https://example.com/mcp\n        headers:\n          Authorization: Bearer old\n');
+  await writeFile(dshProfilePatch, '- insert:\n    - id: mcp-server-web\n      name: "@deepseek-ai/dsh-mcp-manager/server"\n      config:\n        serverName: web\n        transport: streamable-http\n        url: https://example.com/mcp\n        headers:\n          Authorization: Bearer old\n');
 
   service.customHarnesses = [{ id: 'work-codex', label: '工作 Codex', kind: 'codex', command: 'codex', configDir: customCodex }];
 
@@ -893,7 +897,7 @@ test('mcp.save 支持直传 configs 写回额外字段/删除 extra 并校验拒
     },
   });
   const dshContent = await readFile(dshProfilePatch, 'utf8');
-  assert.match(dshContent, /id: mcp-web/);
+  assert.match(dshContent, /id: mcp-server-web/);
   assert.match(dshContent, /url: https:\/\/example\.com\/v2/);
   assert.match(dshContent, /Authorization: Bearer new/);
   assert.match(dshContent, /timeout: 15000/);
@@ -1017,7 +1021,7 @@ test('MCP 共享只更新 DSH 服务的桥接权限，保留其他排除项和�
   const dir = join(dshHome, 'profiles', 'desktop');
   await mkdir(dir, { recursive: true });
   const file = join(dir, 'cordis.patch.yml');
-  const original = "- insert:\n    - id: mcp-demo\n      name: '@deepseek-ai/dsh-mcp-client'\n      config: { serverName: demo, transport: stdio, command: x }\n";
+  const original = "- insert:\n    - id: mcp-server-demo\n      name: '@deepseek-ai/dsh-mcp-manager/server'\n      config: { serverName: demo, transport: stdio, command: x }\n";
   await writeFile(file, original);
   const share = (allowed, key = 'demo') => service.action({ type: 'mcp.share', key, allowed });
   assert.equal((await service.state()).mcp.rows[0].allowSharing, true);

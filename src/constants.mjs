@@ -104,7 +104,7 @@ export function resolveHarnessPaths(options = {}) {
     },
     dsh: {
       skillsDir: join(dshHome, 'skills'),
-      // DSH 原生的 MCP 由自带的 dsh-mcp-client 插件提供，每台服务器是补丁里的一条配置。
+      // DSH 原生的 MCP 统一由自带的 dsh-mcp-manager 管理，支持独立 server 行与 config.servers 字典。
       // 两层补丁都会加载：<DSH_HOME>/cordis.patch.yml（全局）与当前 profile 的 cordis.patch.yml；
       // 新增写入 profile 补丁（mcpFile），编辑、移除改条目所在的文件
       mcpFile: profilePatch,

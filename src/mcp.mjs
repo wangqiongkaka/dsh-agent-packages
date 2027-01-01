@@ -21,13 +21,11 @@ export function mcpHarnesses(harnessPaths) {
   return harnessIds(harnessPaths).filter(h => harnessPath(harnessPaths, h)?.mcpFile);
 }
 
-// DSH 原生支持三种补丁声明：
-// 1. 独立行：@deepseek-ai/dsh-mcp-client（旧版，新增默认写入）
-// 2. 独立行：@deepseek-ai/dsh-mcp-manager/server（DSH 0.4.0+ 单行声明）
-// 3. 管理器字典：@deepseek-ai/dsh-mcp-manager 或 id: mcp 下的 config.servers.<serverName>
+// DSH 原生 MCP 统一由 @deepseek-ai/dsh-mcp-manager 管理，支持两种补丁声明：
+// 1. 独立行：@deepseek-ai/dsh-mcp-manager/server（与 DSH 官方连接器一致，新增默认写入）
+// 2. 管理器字典：@deepseek-ai/dsh-mcp-manager 或 id: mcp 下的 config.servers.<serverName>
 // !!js 标签（如 !!js process.env.TOKEN）读出为文本 "!!js …"，写回时还原为标签，不执行
-const DSH_MCP = '@deepseek-ai/dsh-mcp-client';
-const DSH_MCP_ROW_PLUGINS = new Set([DSH_MCP, '@deepseek-ai/dsh-mcp-manager/server']);
+const DSH_MCP = '@deepseek-ai/dsh-mcp-manager/server';
 const DSH_MCP_MANAGER = '@deepseek-ai/dsh-mcp-manager';
 const DSH_MCP_MANAGER_ID = 'mcp';
 
@@ -44,7 +42,7 @@ async function readDshDoc(file) {
 
 function isDshRowEntry(entry) {
   return isMap(entry)
-    && DSH_MCP_ROW_PLUGINS.has(entry.get('name'))
+    && entry.get('name') === DSH_MCP
     && isMap(entry.get('config'))
     && typeof entry.getIn(['config', 'serverName']) === 'string';
 }
@@ -169,11 +167,10 @@ export async function upsertDshMcpServer(target, key, config) {
   const ids = new Set([...docs.values()].flatMap(d => (isSeq(d?.contents) ? d.contents.items : []))
     .flatMap(op => (isMap(op) && isSeq(op.get('insert')) ? op.get('insert').items : [op]))
     .map(entry => (isMap(entry) ? entry.get('id') : undefined)));
-  let id = `mcp-${key}`;
-  for (let n = 2; ids.has(id); n++) id = `mcp-${key}-${n}`;
+  let id = `mcp-server-${key}`;
+  for (let n = 2; ids.has(id); n++) id = `mcp-server-${key}-${n}`;
   const entry = { id, name: DSH_MCP, config: value };
-  const entries = dshEntries(doc);
-  const existing = entries.find(item => item.insert && item.entry.get('name') === DSH_MCP) ?? entries.find(item => item.insert);
+  const existing = dshEntries(doc).find(item => item.insert);
   if (existing) existing.insert.add(dshNode(doc, entry));
   else {
     const op = dshNode(doc, { insert: [entry] });

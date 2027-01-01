@@ -64,7 +64,7 @@ export const PI_MCP_KEY_RE = /^[A-Za-z0-9_-]+$/;
 // Skill 的只读来源：插件自带，或该端会自动加载的共享目录（如 Pi 读取的 ~/.agents/skills）
 export const skillOriginLabel = entry => `${entry.shared ? '共享目录' : '插件'} ${entry.plugin}`;
 
-// DSH 的 dsh-mcp-client 对 serverName 的限制，比其他端的 MCP key 更严
+// DSH MCP 对 serverName 的限制，比其他端的 MCP key 更严
 export const DSH_MCP_KEY_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 export function normalizeLineEndings(raw) {

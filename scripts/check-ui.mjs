@@ -121,9 +121,9 @@ try {
   const piSettings = { packages: ['git:github.com/DietrichGebert/ponytail'], extensions: [piExtension] };
   await writeFile(join(piDir, 'settings.json'), JSON.stringify(piSettings));
 
-  // —— DSH 原生的 MCP：cordis.patch.yml 里一条 dsh-mcp-client 配置
+  // —— DSH 原生的 MCP：cordis.patch.yml 里一条 dsh-mcp-manager/server 配置
   await mkdir(join(dshHome, 'profiles', 'desktop'), { recursive: true });
-  await writeFile(join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml'), "- insert:\n    - id: mcp-codegraph\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: codegraph\n        transport: stdio\n        command: codegraph\n        args: [serve, --mcp]\n    - id: mcp-web\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: web\n        transport: streamable-http\n        url: http://localhost:3000/mcp\n        headers:\n          Authorization: Bearer abc\n");
+  await writeFile(join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml'), "- insert:\n    - id: mcp-server-codegraph\n      name: '@deepseek-ai/dsh-mcp-manager/server'\n      config:\n        serverName: codegraph\n        transport: stdio\n        command: codegraph\n        args: [serve, --mcp]\n    - id: mcp-server-web\n      name: '@deepseek-ai/dsh-mcp-manager/server'\n      config:\n        serverName: web\n        transport: streamable-http\n        url: http://localhost:3000/mcp\n        headers:\n          Authorization: Bearer abc\n");
 
   // —— Hooks：Claude 用户配置一条；Antigravity 按来源名分组一条
   await writeFile(join(claudeDir, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Skill', hooks: [{ type: 'command', command: 'echo skill-used', timeout: 5 }] }] } }));
@@ -591,7 +591,7 @@ try {
   await addBtn().click();
   await notice(/已把「brave」写入 DSH 原生$/);
   let dshText = await readFile(dshPatch, 'utf8');
-  assert.match(dshText, /- id: mcp-brave\n {6}name: "@deepseek-ai\/dsh-mcp-client"\n {6}config:\n {8}serverName: brave\n {8}transport: stdio\n {8}command: npx\n/);
+  assert.match(dshText, /- id: mcp-server-brave\n {6}name: "@deepseek-ai\/dsh-mcp-manager\/server"\n {6}config:\n {8}serverName: brave\n {8}transport: stdio\n {8}command: npx\n/);
   assert.match(dshText, /BRAVE_KEY: !!js process\.env\.BRAVE_KEY \?\? ''\n/);
   // 只看 DSH：行末有「编辑」「移除」；编辑只改这个条目
   await pickOnly('DSH 原生');
@@ -603,7 +603,7 @@ try {
   await notice(/已把「codegraph」写入 DSH 原生$/);
   dshText = await readFile(dshPatch, 'utf8');
   assert.match(dshText, /serverName: codegraph\n {8}transport: stdio\n {8}command: codegraph\n {8}args:\n {10}- serve\n {10}- --mcp\n {10}- --verbose\n/);
-  assert.match(dshText, /- id: mcp-brave/, '编辑不动其他条目');
+  assert.match(dshText, /- id: mcp-server-brave/, '编辑不动其他条目');
   // 编辑 HTTP 条目：支持在「将写入」中校验、还原并直接编辑 headers 与 timeout 等额外字段
   await page.getByRole('button', { name: '编辑 web' }).click();
   const dshEditor = page.locator('#ap-mcp-code-dsh');
