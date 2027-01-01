@@ -21,9 +21,15 @@ export function mcpHarnesses(harnessPaths) {
   return harnessIds(harnessPaths).filter(h => harnessPath(harnessPaths, h)?.mcpFile);
 }
 
-// DSH 原生：每台服务器是 cordis.patch.yml 里一条 @deepseek-ai/dsh-mcp-client 插件配置，key 取 serverName。
+// DSH 原生支持三种补丁声明：
+// 1. 独立行：@deepseek-ai/dsh-mcp-client（旧版，新增默认写入）
+// 2. 独立行：@deepseek-ai/dsh-mcp-manager/server（DSH 0.4.0+ 单行声明）
+// 3. 管理器字典：@deepseek-ai/dsh-mcp-manager 或 id: mcp 下的 config.servers.<serverName>
 // !!js 标签（如 !!js process.env.TOKEN）读出为文本 "!!js …"，写回时还原为标签，不执行
 const DSH_MCP = '@deepseek-ai/dsh-mcp-client';
+const DSH_MCP_ROW_PLUGINS = new Set([DSH_MCP, '@deepseek-ai/dsh-mcp-manager/server']);
+const DSH_MCP_MANAGER = '@deepseek-ai/dsh-mcp-manager';
+const DSH_MCP_MANAGER_ID = 'mcp';
 
 async function readDshDoc(file) {
   let text;
@@ -36,27 +42,83 @@ async function readDshDoc(file) {
   return doc;
 }
 
-// 补丁顶层是操作列表，每个 `- insert:` 下的条目里挑出 dsh-mcp-client
+function isDshRowEntry(entry) {
+  return isMap(entry)
+    && DSH_MCP_ROW_PLUGINS.has(entry.get('name'))
+    && isMap(entry.get('config'))
+    && typeof entry.getIn(['config', 'serverName']) === 'string';
+}
+
+function isDshManagerEntry(entry) {
+  return isMap(entry)
+    && (entry.get('name') === DSH_MCP_MANAGER || entry.get('id') === DSH_MCP_MANAGER_ID)
+    && isMap(entry.getIn(['config', 'servers']));
+}
+
+// 补丁顶层是操作列表，扫描顶层条目和每个 `- insert:` 下的独立 MCP 行
 function dshEntries(doc) {
   const found = [];
   if (!isSeq(doc?.contents)) return found;
   for (const op of doc.contents.items) {
+    if (isDshRowEntry(op)) { found.push({ op, insert: null, entry: op }); continue; }
     const insert = isMap(op) ? op.get('insert') : null;
     if (!isSeq(insert)) continue;
     for (const entry of insert.items) {
-      if (isMap(entry) && entry.get('name') === DSH_MCP && typeof entry.getIn(['config', 'serverName']) === 'string') found.push({ op, insert, entry });
+      if (isDshRowEntry(entry)) found.push({ op, insert, entry });
     }
   }
   return found;
 }
 
+function dshManagerServerMaps(doc) {
+  const found = [];
+  if (!isSeq(doc?.contents)) return found;
+  for (const op of doc.contents.items) {
+    if (isDshManagerEntry(op)) { found.push(op.getIn(['config', 'servers'])); continue; }
+    const insert = isMap(op) ? op.get('insert') : null;
+    if (!isSeq(insert)) continue;
+    for (const entry of insert.items) {
+      if (isDshManagerEntry(entry)) found.push(entry.getIn(['config', 'servers']));
+    }
+  }
+  return found;
+}
+
+function normalizeDshServerRaw(config) {
+  const { serverName: _serverName, transport, ...raw } = config;
+  // streamable-http 用 url，stdio 用 command；transport 不进对比字段，清掉管理器空串占位
+  if (transport === 'streamable-http') {
+    if (raw.command === '') delete raw.command;
+    return { ...raw, url: raw.url ?? '' };
+  }
+  if (raw.url === '') delete raw.url;
+  return raw;
+}
+
 export async function readDshMcpServers(file) {
   const doc = await readDshDoc(file);
   const servers = {};
-  for (const { entry } of dshEntries(doc)) {
-    const { serverName, transport, ...raw } = entry.get('config').toJS(doc);
-    // streamable-http 用 url，stdio 用 command；transport 不进对比字段
-    servers[serverName] = transport === 'streamable-http' ? { ...raw, url: raw.url ?? '' } : raw;
+  if (!isSeq(doc?.contents)) return servers;
+  const collect = entry => {
+    if (isDshRowEntry(entry)) {
+      const config = entry.get('config').toJS(doc);
+      if (isPlainObject(config) && typeof config.serverName === 'string' && config.serverName) {
+        servers[config.serverName] = normalizeDshServerRaw(config);
+      }
+    } else if (isDshManagerEntry(entry)) {
+      const rawMap = entry.getIn(['config', 'servers']).toJS(doc);
+      if (!isPlainObject(rawMap)) return;
+      for (const [key, config] of Object.entries(rawMap)) {
+        if (key && isPlainObject(config)) servers[key] = normalizeDshServerRaw(config);
+      }
+    }
+  };
+  for (const op of doc.contents.items) {
+    if (isMap(op) && isSeq(op.get('insert'))) {
+      for (const entry of op.get('insert').items) collect(entry);
+    } else {
+      collect(op);
+    }
   }
   return servers;
 }
@@ -85,11 +147,19 @@ export async function upsertDshMcpServer(target, key, config) {
   for (const file of files) docs.set(file, await readDshDoc(file));
   const value = { serverName: key, ...config };
   for (const file of files) {
-    const hit = dshEntries(docs.get(file)).find(({ entry }) => entry.getIn(['config', 'serverName']) === key);
-    if (!hit) continue;
-    hit.entry.set('config', dshNode(docs.get(file), value));
-    await writeFileAtomic(file, docs.get(file).toString());
-    return { action: 'update', filePath: file };
+    const doc = docs.get(file);
+    const hit = dshEntries(doc).find(({ entry }) => entry.getIn(['config', 'serverName']) === key);
+    if (hit) {
+      hit.entry.set('config', dshNode(doc, value));
+      await writeFileAtomic(file, doc.toString());
+      return { action: 'update', filePath: file };
+    }
+    const managerMap = dshManagerServerMaps(doc).findLast(map => map.has(key));
+    if (managerMap) {
+      managerMap.set(key, dshNode(doc, config));
+      await writeFileAtomic(file, doc.toString());
+      return { action: 'update', filePath: file };
+    }
   }
   const file = target.mcpFile;
   const doc = docs.get(file) ?? parseDocument('', { customTags: [JS_TAG] });
@@ -97,12 +167,13 @@ export async function upsertDshMcpServer(target, key, config) {
   if (!isSeq(doc.contents)) throw new Error(`${file} 顶层不是补丁列表，无法写入`);
   // 条目 id 在两层补丁里都不重复
   const ids = new Set([...docs.values()].flatMap(d => (isSeq(d?.contents) ? d.contents.items : []))
-    .flatMap(op => (isMap(op) && isSeq(op.get('insert')) ? op.get('insert').items : []))
+    .flatMap(op => (isMap(op) && isSeq(op.get('insert')) ? op.get('insert').items : [op]))
     .map(entry => (isMap(entry) ? entry.get('id') : undefined)));
   let id = `mcp-${key}`;
   for (let n = 2; ids.has(id); n++) id = `mcp-${key}-${n}`;
   const entry = { id, name: DSH_MCP, config: value };
-  const [existing] = dshEntries(doc);
+  const entries = dshEntries(doc);
+  const existing = entries.find(item => item.insert && item.entry.get('name') === DSH_MCP) ?? entries.find(item => item.insert);
   if (existing) existing.insert.add(dshNode(doc, entry));
   else {
     const op = dshNode(doc, { insert: [entry] });
@@ -119,11 +190,17 @@ export async function removeDshMcpServer(target, key) {
   for (const file of target.mcpReadFiles) {
     const doc = await readDshDoc(file);
     const hits = dshEntries(doc).filter(({ entry }) => entry.getIn(['config', 'serverName']) === key);
-    if (!hits.length) continue;
+    const managerMaps = dshManagerServerMaps(doc).filter(map => map.has(key));
+    if (!hits.length && !managerMaps.length) continue;
     for (const { op, insert, entry } of hits) {
-      removeItem(insert, entry);
-      if (!insert.items.length && doc.contents.items.includes(op)) removeItem(doc.contents, op);
+      if (insert) {
+        removeItem(insert, entry);
+        if (!insert.items.length && doc.contents.items.includes(op)) removeItem(doc.contents, op);
+      } else if (doc.contents.items.includes(op)) {
+        removeItem(doc.contents, op);
+      }
     }
+    for (const map of managerMaps) map.delete(key);
     await writeFileAtomic(file, doc.toString());
     changed.push(file);
   }

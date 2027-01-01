@@ -1040,3 +1040,76 @@ test('MCP 共享只更新 DSH 服务的桥接权限，保留其他排除项和�
   assert.equal((await service.state()).mcp.rows[0].allowSharing, undefined);
   await assert.rejects(share(false), /共享设置不可用/);
 });
+
+test('DSH 原生 MCP 兼容 dsh-mcp-manager/server 独立行与 mcp.config.servers 字典', async t => {
+  const value = { excludedSharedMcpServers: [], shareMcpTools: true };
+  const settings = {
+    describe: () => [{ ns: 'harness-plugin', revision: 1, value }],
+    update(_ns, patch) { Object.assign(value, patch); },
+  };
+  const { service, dshHome } = await setup(t, 'ap-dsh-mgr-', { getSettings: () => settings });
+  const dir = join(dshHome, 'profiles', 'desktop');
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, 'cordis.patch.yml');
+  await writeFile(file, [
+    '- id: mcp',
+    '  config:',
+    '    servers:',
+    '      managed:',
+    '        transport: streamable-http',
+    '        command: ""',
+    '        url: https://mcp.example.com/v1',
+    '        enabled: true',
+    '        toolLoading: on-demand',
+    '      keep:',
+    '        transport: stdio',
+    '        url: ""',
+    '        command: npx',
+    '        args: ["-y", "keep-mcp"]',
+    '- insert:',
+    '    - id: mcp-server-recraft',
+    '      name: "@deepseek-ai/dsh-mcp-manager/server"',
+    '      config:',
+    '        serverName: recraft',
+    '        transport: streamable-http',
+    '        url: https://mcp.recraft.ai/mcp',
+    '        headers: {}',
+    '',
+  ].join('\n'));
+
+  let state = await service.state();
+  const recraft = state.mcp.rows.find(r => r.key === 'recraft');
+  assert.equal(recraft.allowSharing, true);
+  assert.deepEqual([recraft.harnesses.dsh.spec.transport, recraft.harnesses.dsh.spec.url], ['http', 'https://mcp.recraft.ai/mcp']);
+  const managed = state.mcp.rows.find(r => r.key === 'managed');
+  assert.equal(managed.allowSharing, true);
+  assert.deepEqual([managed.harnesses.dsh.spec.transport, managed.harnesses.dsh.spec.command, managed.harnesses.dsh.spec.url], ['http', '', 'https://mcp.example.com/v1']);
+  assert.equal(managed.harnesses.dsh.extras.toolLoading, 'on-demand');
+  const keep = state.mcp.rows.find(r => r.key === 'keep');
+  assert.deepEqual([keep.harnesses.dsh.spec.transport, keep.harnesses.dsh.spec.command, keep.harnesses.dsh.spec.url], ['stdio', 'npx', '']);
+
+  // 共享开关对 dsh-mcp-manager/server 与 config.servers 均生效
+  await service.action({ type: 'mcp.share', key: 'recraft', allowed: false });
+  await service.action({ type: 'mcp.share', key: 'managed', allowed: false });
+  assert.deepEqual(value.excludedSharedMcpServers, ['recraft', 'managed']);
+  state = await service.state();
+  assert.equal(state.mcp.rows.find(r => r.key === 'recraft').allowSharing, false);
+  assert.equal(state.mcp.rows.find(r => r.key === 'managed').allowSharing, false);
+
+  // 编辑：dsh-mcp-manager/server 保留原 id/name；config.servers 不写 serverName 且保留 extras 与同级项
+  await service.action({ type: 'mcp.save', mode: 'edit', key: 'recraft', harnesses: ['dsh'], spec: { transport: 'http', url: 'https://mcp.recraft.ai/v2' } });
+  await service.action({ type: 'mcp.save', mode: 'edit', key: 'managed', harnesses: ['dsh'], spec: { transport: 'http', url: 'https://mcp.example.com/v2' } });
+  let text = await readFile(file, 'utf8');
+  assert.match(text, /- id: mcp-server-recraft\n {6}name: "@deepseek-ai\/dsh-mcp-manager\/server"\n {6}config:\n {8}serverName: recraft\n {8}transport: streamable-http\n {8}url: https:\/\/mcp\.recraft\.ai\/v2\n/);
+  assert.match(text, /managed:\n {8}transport: streamable-http\n {8}url: https:\/\/mcp\.example\.com\/v2\n {8}enabled: true\n {8}toolLoading: on-demand\n/);
+  assert.doesNotMatch(text, /serverName: managed/);
+
+  // 移除：独立行删空 insert 段；config.servers 只删该 key 并保留 keep
+  await service.action({ type: 'mcp.remove', key: 'recraft', harness: 'dsh' });
+  await service.action({ type: 'mcp.remove', key: 'managed', harness: 'dsh' });
+  text = await readFile(file, 'utf8');
+  assert.doesNotMatch(text, /mcp-server-recraft|managed:/);
+  assert.match(text, /keep:/);
+  state = await service.state();
+  assert.deepEqual(state.mcp.rows.filter(r => r.harnesses.dsh).map(r => r.key), ['keep']);
+});
